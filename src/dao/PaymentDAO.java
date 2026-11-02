@@ -14,7 +14,7 @@ public class PaymentDAO {
  public Bill bill(int table) throws SQLException {try(Connection c=DatabaseConnection.getConnection()){return bill(c,table);}}
  public Bill pay(int table) throws SQLException { return pay(table, "CASH"); }
  public Bill pay(int table,String method) throws SQLException {
-  if (!java.util.Set.of("CASH", "CARD", "TRANSFER").contains(method)) throw new IllegalArgumentException("Phương thức thanh toán không hợp lệ");
+  if (!java.util.Set.of("CASH", "CARD", "TRANSFER", "MOCK").contains(method)) throw new IllegalArgumentException("Phương thức thanh toán không hợp lệ");
   try(Connection c=DatabaseConnection.getConnection()){
    c.setAutoCommit(false);
    try {

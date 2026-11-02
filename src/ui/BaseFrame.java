@@ -19,7 +19,9 @@ public abstract class BaseFrame extends JFrame {
     protected JLabel connection = Theme.label("Chưa kết nối", 12, true, Theme.MUTED);
     protected JPanel content    = Theme.panel(new BorderLayout(0, 18));
     protected JTextField host   = Theme.field("localhost", 12);
-    protected JTextField port   = Theme.field("5001", 5);
+    protected JTextField port   = Theme.field("1099", 5);
+    protected JTextField backupHost = Theme.field("localhost", 12);
+    protected JTextField backupPort = Theme.field("1100", 5);
     protected JTextField username = Theme.field("", 12);
     private JButton connectButton;
 
@@ -125,7 +127,7 @@ public abstract class BaseFrame extends JFrame {
 
         side.add(Box.createVerticalGlue());
 
-        JLabel foot = Theme.label("TCP/IP  •  JAVA 21", 11, false, new Color(159, 171, 191));
+        JLabel foot = Theme.label("JAVA RMI  •  JAVA 21", 11, false, new Color(159, 171, 191));
         foot.setAlignmentX(Component.LEFT_ALIGNMENT);
         side.add(foot);
 
@@ -239,16 +241,19 @@ public abstract class BaseFrame extends JFrame {
         JPanel form = new JPanel(new GridLayout(0, 2, 8, 8));
         form.add(new JLabel("Tên nhân viên:")); form.add(username);
         form.add(new JLabel("Server IP / hostname:")); form.add(host);
-        form.add(new JLabel("TCP port:")); form.add(port);
+        form.add(new JLabel("RMI registry port:")); form.add(port);
+        form.add(new JLabel("Backup server IP / hostname:")); form.add(backupHost);
+        form.add(new JLabel("Backup RMI port:")); form.add(backupPort);
         if (JOptionPane.showConfirmDialog(this, form, "Cài đặt kết nối", JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION) {
             try {
                 int tcpPort = Integer.parseInt(port.getText().trim());
-                if (tcpPort < 1 || tcpPort > 65535 || username.getText().trim().isEmpty()) {
+                int backupRmiPort = Integer.parseInt(backupPort.getText().trim());
+                if (tcpPort < 1 || tcpPort > 65535 || backupRmiPort < 1 || backupRmiPort > 65535 || username.getText().trim().isEmpty()) {
                     notice("Nhập tên nhân viên và cổng hợp lệ"); return;
                 }
                 net.close();
                 net.setUsername(username.getText().trim());
-                net.connect(host.getText().trim(), tcpPort);
+                net.connect(host.getText().trim(), tcpPort, backupHost.getText().trim(), backupRmiPort);
             } catch (NumberFormatException ex) { notice("Cổng không hợp lệ"); }
         }
     }
@@ -271,7 +276,7 @@ public abstract class BaseFrame extends JFrame {
         if (m.getType() == Message.Type.SNAPSHOT) {
             orders.clear();
             if (!m.getContent().isBlank()) {
-                for (String s : m.getContent().split("\n")) {
+                for (String s : m.getContent().split("\\n")) {
                     try {
                         Protocol.Order o = Protocol.parse(s);
                         orders.put(o.id(), o);

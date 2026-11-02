@@ -1,0 +1,8 @@
+bin/
+build/
+*.class
+lib/mysql-connector-j.jar
+.env 
+*.sql 
+bin/ 
+build/ 
