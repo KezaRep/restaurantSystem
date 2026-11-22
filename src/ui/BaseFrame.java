@@ -235,6 +235,26 @@ public abstract class BaseFrame extends JFrame {
                 }));
 
         connectButton.addActionListener(e -> showSettings());
+
+        // Khi được mở từ LoginApp, tự kết nối bằng tài khoản và máy chủ vừa đăng nhập.
+        String loginUser = System.getProperty("restaurant.username", "");
+        if (!loginUser.isBlank()) {
+            String loginHost = System.getProperty("restaurant.host", "localhost");
+            String loginPort = System.getProperty("restaurant.port", "1099");
+            username.setText(loginUser);
+            host.setText(loginHost);
+            port.setText(loginPort);
+            backupHost.setText(loginHost);
+            backupPort.setText("1100");
+            net.setUsername(loginUser);
+            try {
+                net.connect(loginHost, Integer.parseInt(loginPort),
+                        loginHost, Integer.parseInt(loginPort) == 1099 ? 1100 : 1099);
+            } catch (NumberFormatException ex) {
+                connection.setText("Cổng RMI không hợp lệ");
+                connection.setForeground(Theme.RED);
+            }
+        }
     }
 
     private void showSettings() {

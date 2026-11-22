@@ -20,6 +20,22 @@ public final class Theme {
     public static final Color BORDER    = new Color(228, 224, 216);
     public static final Color CREAM     = new Color(255, 244, 228);
 
+    static {
+        // Thiết lập giao diện Swing đồng nhất cho toàn bộ màn hình nghiệp vụ.
+        Font uiFont = new Font("Segoe UI", Font.PLAIN, 13);
+        UIManager.put("Label.font", uiFont);
+        UIManager.put("Button.font", new Font("Segoe UI", Font.BOLD, 13));
+        UIManager.put("TextField.font", uiFont);
+        UIManager.put("PasswordField.font", uiFont);
+        UIManager.put("ComboBox.font", uiFont);
+        UIManager.put("Table.font", uiFont);
+        UIManager.put("TableHeader.font", new Font("Segoe UI", Font.BOLD, 12));
+        UIManager.put("OptionPane.messageFont", uiFont);
+        UIManager.put("OptionPane.buttonFont", new Font("Segoe UI", Font.BOLD, 12));
+        UIManager.put("TabbedPane.font", new Font("Segoe UI", Font.BOLD, 12));
+        UIManager.put("Component.focusColor", ORANGE);
+    }
+
     private Theme() {}
 
     public static JPanel panel(LayoutManager lm) {

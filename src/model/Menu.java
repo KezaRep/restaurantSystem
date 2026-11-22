@@ -9,7 +9,7 @@ public final class Menu {
                        int price, String icon, String description) {}
 
     /** Danh sách món — chia theo nhóm để UI dễ phân loại */
-    public static final List<Dish> ITEMS = List.of(
+    public static final List<Dish> ITEMS = new ArrayList<>(List.of(
         // ═══════ KHAI VỊ ═══════
         new Dish("A01", "Salad rau củ",       "Khai vị",   79000, "SALAD",  "Rau tươi, sốt dầu giấm"),
         new Dish("A02", "Súp bí đỏ",          "Khai vị",   69000, "SOUP",   "Bí đỏ nghiền và kem tươi"),
@@ -41,12 +41,40 @@ public final class Menu {
         new Dish("B04", "Nước ép cam",         "Đồ uống",  45000, "TEA",    "Cam tươi nguyên chất"),
         new Dish("B05", "Cappuccino",          "Đồ uống",  50000, "COFFEE", "Espresso, sữa bọt"),
         new Dish("B06", "Trà xanh matcha",     "Đồ uống",  52000, "TEA",    "Matcha Nhật, sữa tươi")
-    );
+    ));
 
     /** Thứ tự hiển thị các nhóm */
     public static final List<String> CATEGORY_ORDER = List.of(
         "Khai vị", "Món chính", "Tráng miệng", "Đồ uống"
     );
+
+    // Tải thực đơn từ MySQL khi khởi động. Nếu DB chưa sẵn sàng, giữ danh sách mẫu.
+    static {
+        try {
+            List<Dish> loaded = new ArrayList<>();
+            try (java.sql.Connection c = database.DatabaseConnection.getConnection();
+                 java.sql.PreparedStatement q = c.prepareStatement(
+                         "SELECT food_id,food_name,category,price FROM foods WHERE available=1 ORDER BY food_id");
+                 java.sql.ResultSet rs = q.executeQuery()) {
+                while (rs.next()) {
+                    int id = rs.getInt(1);
+                    String code = id <= 6 ? "A%02d".formatted(id)
+                            : id <= 14 ? "M%02d".formatted(id - 6)
+                            : id <= 18 ? "D%02d".formatted(id - 14)
+                            : id <= 24 ? "B%02d".formatted(id - 18) : String.valueOf(id);
+                    String category = rs.getString(3) == null ? "Khác" : rs.getString(3);
+                    String icon = category.equals("Đồ uống") ? "TEA"
+                            : category.equals("Tráng miệng") ? "CAKE"
+                            : category.equals("Khai vị") ? "SALAD" : "STEAK";
+                    loaded.add(new Dish(code, rs.getString(2), category,
+                            rs.getBigDecimal(4).intValue(), icon, "Được cập nhật từ hệ thống quản trị"));
+                }
+            }
+            if (!loaded.isEmpty()) { ITEMS.clear(); ITEMS.addAll(loaded); }
+        } catch (Exception ignored) {
+            // Fallback to bundled menu for offline preview.
+        }
+    }
 
     private Menu() {}
 
