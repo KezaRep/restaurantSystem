@@ -1,82 +1,829 @@
 package client;
 
 import database.DatabaseConnection;
+
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
+import javax.swing.border.LineBorder;
 import java.awt.*;
-import java.security.*;
+import java.awt.event.*;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.sql.*;
+import java.util.Arrays;
 import java.util.Base64;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
-/** Unified sign-in screen for Admin, Service, Kitchen and Cashier. */
 public class LoginApp extends JFrame {
-    private final JTextField username = new JTextField("admin", 18);
-    private final JPasswordField password = new JPasswordField("admin123", 18);
-    private final JComboBox<String> role = new JComboBox<>(new String[]{"ADMIN", "STAFF", "KITCHEN", "CASHIER"});
-    private final JTextField host = new JTextField("localhost", 12);
-    private final JTextField port = new JTextField("1099", 6);
-    private static final Color NAVY = new Color(25, 39, 62), ORANGE = new Color(232,122,65);
+
+    // =====================================================
+    // COLOR PALETTE - Aura Dining PREMIUM
+    // =====================================================
+
+    private static final Color BACKGROUND = new Color(244, 241, 235);
+    private static final Color CREAM = new Color(250, 248, 244);
+    private static final Color WHITE = Color.WHITE;
+
+    private static final Color DARK = new Color(thirty(), 33, 32);
+    private static final Color DARK_LIGHT = new Color(48, 51, 48);
+
+    private static final Color GOLD = new Color(190, 155, 94);
+    private static final Color GOLD_LIGHT = new Color(218, 190, 143);
+
+    private static final Color TEXT = new Color(39, 40, 37);
+    private static final Color SUBTEXT = new Color(133, 132, 124);
+    private static final Color BORDER = new Color(226, 222, 213);
+
+    private static final Font FONT = new Font("Segoe UI", Font.PLAIN, 13);
+    private static final Font FONT_BOLD = new Font("Segoe UI", Font.BOLD, 13);
+
+    // =====================================================
+    // COMPONENTS
+    // =====================================================
+
+    private final JTextField username = new JTextField();
+    private final JPasswordField password = new JPasswordField();
+
+    private JButton loginButton;
+    private JButton showPasswordButton;
+
+    private boolean passwordVisible = false;
+
+    // =====================================================
+    // CONSTRUCTOR
+    // =====================================================
+
     public LoginApp() {
-        super("SAVORY • Đăng nhập hệ thống");
-        setDefaultCloseOperation(EXIT_ON_CLOSE); setSize(850,570); setMinimumSize(new Dimension(760,520)); setLocationRelativeTo(null);
-        getContentPane().setBackground(new Color(247,245,240)); setLayout(new GridLayout(1,2));
-        JPanel brand=new JPanel(new BorderLayout()); brand.setBackground(NAVY); brand.setBorder(new EmptyBorder(45,42,40,36));
-        JLabel logo=new JLabel("SAVORY"); logo.setForeground(Color.WHITE); logo.setFont(new Font("Segoe UI",Font.BOLD,34));
-        JLabel sub=new JLabel("<html><div style='width:260px'>RESTAURANT<br>MANAGEMENT SYSTEM</div></html>"); sub.setForeground(new Color(202,213,229)); sub.setFont(new Font("Segoe UI",Font.PLAIN,17));
-        JLabel desc=new JLabel("<html><div style='width:270px;line-height:1.6'>Nền tảng quản lý nhà hàng tập trung. Kết nối nhân viên, bếp, thu ngân và quản trị viên trên cùng hệ thống.</div></html>"); desc.setForeground(new Color(190,201,218)); desc.setFont(new Font("Segoe UI",Font.PLAIN,14));
-        JPanel brandTop=new JPanel(new GridLayout(0,1,0,14)); brandTop.setOpaque(false); brandTop.add(logo);brandTop.add(sub);brand.add(brandTop,BorderLayout.NORTH);brand.add(desc,BorderLayout.CENTER);
-        JLabel foot=new JLabel("JAVA RMI  •  REAL-TIME OPERATIONS");foot.setForeground(new Color(150,166,188));foot.setFont(new Font("Segoe UI",Font.BOLD,10));brand.add(foot,BorderLayout.SOUTH);add(brand);
-        JPanel form=new JPanel();form.setBackground(new Color(247,245,240));form.setBorder(new EmptyBorder(48,42,38,42));form.setLayout(new BoxLayout(form,BoxLayout.Y_AXIS));
-        JLabel title=new JLabel("Chào mừng trở lại");title.setFont(new Font("Segoe UI",Font.BOLD,25));title.setForeground(NAVY);
-        JLabel hint=new JLabel("Đăng nhập để tiếp tục");hint.setForeground(new Color(130,140,155));hint.setBorder(new EmptyBorder(7,0,25,0));
-        form.add(title);form.add(hint);addField(form,"VAI TRÒ",role);addField(form,"TÊN ĐĂNG NHẬP",username);addField(form,"MẬT KHẨU",password);
-        JLabel server=new JLabel("KẾT NỐI MÁY CHỦ RMI");server.setFont(new Font("Segoe UI",Font.BOLD,10));server.setForeground(new Color(125,135,150));server.setBorder(new EmptyBorder(16,0,7,0));form.add(server);
-        JPanel conn=new JPanel(new GridLayout(1,2,8,0));conn.setOpaque(false);conn.add(host);conn.add(port);styleInput(host);styleInput(port);form.add(conn);
-        JButton login=new JButton("ĐĂNG NHẬP  →");login.setBackground(ORANGE);login.setForeground(Color.WHITE);login.setFont(new Font("Segoe UI",Font.BOLD,14));login.setFocusPainted(false);login.setBorder(new EmptyBorder(13,16,13,16));login.setAlignmentX(Component.LEFT_ALIGNMENT);login.setMaximumSize(new Dimension(Integer.MAX_VALUE,48));login.addActionListener(e->signIn());form.add(Box.createVerticalStrut(22));form.add(login);
-        JLabel demo=new JLabel("<html><b>Tài khoản demo mặc định</b><br>Admin: admin / admin123<br>Nhân viên: staff / 123456<br>Bếp: kitchen / 123456<br>Thu ngân: cashier / 123456</html>");demo.setForeground(new Color(120,130,145));demo.setFont(new Font("Segoe UI",Font.PLAIN,11));demo.setBorder(new EmptyBorder(22,0,0,0));form.add(demo);add(form);
-        role.addActionListener(e->{boolean admin="ADMIN".equals(role.getSelectedItem());username.setText(admin?"admin":switch((String)role.getSelectedItem()){case "STAFF"->"staff";case "KITCHEN"->"kitchen";default->"cashier";});password.setText(admin?"admin123":"123456");});
+        super("Aura Dining | Restaurant Management");
+
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setSize(1100, 740);
+        setMinimumSize(new Dimension(950, 650));
+        setLocationRelativeTo(null);
+
+        getContentPane().setBackground(BACKGROUND);
+        setContentPane(buildMainPanel());
+
+        getRootPane().setDefaultButton(loginButton);
     }
-    private void addField(JPanel p,String label,JComponent c){JLabel l=new JLabel(label);l.setFont(new Font("Segoe UI",Font.BOLD,10));l.setForeground(new Color(125,135,150));l.setBorder(new EmptyBorder(10,0,6,0));l.setAlignmentX(Component.LEFT_ALIGNMENT);p.add(l);styleInput(c);c.setMaximumSize(new Dimension(Integer.MAX_VALUE,39));c.setAlignmentX(Component.LEFT_ALIGNMENT);p.add(c);}
-    private void styleInput(JComponent c){c.setFont(new Font("Segoe UI",Font.PLAIN,13));c.setBackground(Color.WHITE);c.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(new Color(225,225,220)),new EmptyBorder(8,10,8,10)));}
-    private void signIn(){
-        String u=username.getText().trim(), r=(String)role.getSelectedItem(); char[] pw=password.getPassword();
-        if(u.isBlank()||pw.length==0){JOptionPane.showMessageDialog(this,"Vui lòng nhập tài khoản và mật khẩu.");return;}
-        try{
+
+    // =====================================================
+    // MAIN LAYOUT
+    // =====================================================
+
+    private JPanel buildMainPanel() {
+
+        JPanel main = new JPanel(new GridBagLayout());
+        main.setBackground(BACKGROUND);
+        main.setBorder(new EmptyBorder(30, 35, 30, 35));
+
+        JPanel card = new JPanel(new GridLayout(1, 2));
+        card.setPreferredSize(new Dimension(990, 620));
+        card.setBackground(WHITE);
+        card.setBorder(BorderFactory.createLineBorder(
+                new Color(224, 219, 208), 1
+        ));
+
+        card.add(buildBrandPanel());
+        card.add(buildLoginPanel());
+
+        main.add(card);
+
+        return main;
+    }
+
+    // =====================================================
+    // LEFT PANEL - BRANDING
+    // =====================================================
+
+    private JPanel buildBrandPanel() {
+
+        JPanel panel = new JPanel(new BorderLayout());
+        panel.setBackground(DARK);
+        panel.setBorder(new EmptyBorder(48, 48, 35, 48));
+
+        // Top brand section
+        JPanel top = new JPanel();
+        top.setOpaque(false);
+        top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
+
+        JLabel brand = new JLabel("Aura Dining");
+        brand.setFont(new Font("Serif", Font.BOLD, 34));
+        brand.setForeground(WHITE);
+        brand.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel brandSubtitle = new JLabel("RESTAURANT MANAGEMENT");
+        brandSubtitle.setFont(new Font("Segoe UI", Font.BOLD, 9));
+        brandSubtitle.setForeground(GOLD_LIGHT);
+        brandSubtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        brandSubtitle.setBorder(
+                new EmptyBorder(7, 2, 0, 0)
+        );
+
+        top.add(brand);
+        top.add(brandSubtitle);
+
+        panel.add(top, BorderLayout.NORTH);
+
+        // Center content
+        JPanel center = new JPanel();
+        center.setOpaque(false);
+        center.setLayout(new BoxLayout(center, BoxLayout.Y_AXIS));
+
+        center.add(Box.createVerticalGlue());
+
+        JPanel goldLine = new JPanel();
+        goldLine.setBackground(GOLD);
+        goldLine.setMaximumSize(new Dimension(55, 3));
+        goldLine.setPreferredSize(new Dimension(55, 3));
+        goldLine.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        center.add(goldLine);
+        center.add(Box.createVerticalStrut(28));
+
+        JLabel heading = new JLabel(
+                "<html>Excellence in<br>Every Service.</html>"
+        );
+
+        heading.setFont(new Font("Serif", Font.BOLD, 37));
+        heading.setForeground(WHITE);
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel description = new JLabel(
+                "<html><div style='width:310px; line-height:1.8;'>"
+                        + "Một nền tảng quản lý nhà hàng hiện đại, "
+                        + "kết nối quy trình vận hành, nhân viên, "
+                        + "bộ phận bếp và thu ngân trong cùng một hệ thống."
+                        + "</div></html>"
+        );
+
+        description.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        description.setForeground(new Color(195, 194, 184));
+        description.setAlignmentX(Component.LEFT_ALIGNMENT);
+        description.setBorder(new EmptyBorder(20, 0, 0, 0));
+
+        center.add(heading);
+        center.add(description);
+        center.add(Box.createVerticalStrut(35));
+
+        
+        center.add(Box.createVerticalGlue());
+
+        panel.add(center, BorderLayout.CENTER);
+
+        // Footer
+        JPanel footerPanel = new JPanel(new BorderLayout());
+        footerPanel.setOpaque(false);
+        footerPanel.setBorder(new EmptyBorder(20, 0, 0, 0));
+
+        JLabel footer = new JLabel("© 2026 Aura Dining");
+        footer.setFont(new Font("Segoe UI", Font.PLAIN, 10));
+        footer.setForeground(new Color(145, 145, 135));
+
+        JLabel version = new JLabel("VERSION 1.0");
+        version.setFont(new Font("Segoe UI", Font.BOLD, 9));
+        version.setForeground(GOLD_LIGHT);
+
+        footerPanel.add(footer, BorderLayout.WEST);
+        footerPanel.add(version, BorderLayout.EAST);
+
+        panel.add(footerPanel, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    private JLabel createBrandFeature(String number, String content) {
+
+        JLabel label = new JLabel(
+                "<html><span style='color:#BE9B5E;'>" + number
+                        + "</span>&nbsp;&nbsp;&nbsp;"
+                        + "<span style='color:#D5D3CB;'>" + content
+                        + "</span></html>"
+        );
+
+        label.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        return label;
+    }
+
+    // =====================================================
+    // RIGHT PANEL - LOGIN
+    // =====================================================
+
+    private JPanel buildLoginPanel() {
+
+        JPanel panel = new JPanel();
+        panel.setBackground(CREAM);
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(new EmptyBorder(55, 55, 35, 55));
+
+        // Heading
+        JLabel eyebrow = new JLabel("WELCOME TO Aura Dining");
+        eyebrow.setFont(new Font("Segoe UI", Font.BOLD, 9));
+        eyebrow.setForeground(GOLD);
+        eyebrow.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel heading = new JLabel("Đăng nhập");
+        heading.setFont(new Font("Segoe UI", Font.BOLD, 29));
+        heading.setForeground(TEXT);
+        heading.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel description = new JLabel(
+                "Vui lòng nhập thông tin để tiếp tục."
+        );
+
+        description.setFont(new Font("Segoe UI", Font.PLAIN, 12));
+        description.setForeground(SUBTEXT);
+        description.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        panel.add(eyebrow);
+        panel.add(Box.createVerticalStrut(12));
+        panel.add(heading);
+        panel.add(Box.createVerticalStrut(9));
+        panel.add(description);
+
+        panel.add(Box.createVerticalStrut(40));
+
+        // Username
+        panel.add(createLabel("TÊN ĐĂNG NHẬP"));
+        panel.add(Box.createVerticalStrut(9));
+
+        styleInput(username);
+        username.setToolTipText("Nhập tên đăng nhập");
+
+        panel.add(username);
+
+        panel.add(Box.createVerticalStrut(23));
+
+        // Password
+        panel.add(createLabel("MẬT KHẨU"));
+        panel.add(Box.createVerticalStrut(9));
+
+        JPanel passwordPanel = createPasswordPanel();
+        panel.add(passwordPanel);
+
+        panel.add(Box.createVerticalStrut(30));
+
+        // Login button
+        loginButton = new JButton("ĐĂNG NHẬP");
+
+        styleLoginButton(loginButton);
+
+        loginButton.addActionListener(e -> signIn());
+
+        panel.add(loginButton);
+
+        panel.add(Box.createVerticalGlue());
+
+        // Bottom footer
+        JPanel footerPanel = new JPanel();
+        footerPanel.setOpaque(false);
+        footerPanel.setLayout(new BoxLayout(
+                footerPanel, BoxLayout.Y_AXIS
+        ));
+
+        JPanel divider = new JPanel();
+        divider.setBackground(BORDER);
+        divider.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
+        divider.setPreferredSize(new Dimension(300, 1));
+        divider.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        JLabel footer = new JLabel(
+                "Aura Dining  |  RESTAURANT MANAGEMENT SYSTEM"
+        );
+
+        footer.setFont(new Font("Segoe UI", Font.PLAIN, 9));
+        footer.setForeground(SUBTEXT);
+        footer.setAlignmentX(Component.LEFT_ALIGNMENT);
+        footer.setBorder(new EmptyBorder(15, 0, 0, 0));
+
+        footerPanel.add(divider);
+        footerPanel.add(footer);
+
+        panel.add(footerPanel);
+
+        return panel;
+    }
+
+    // =====================================================
+    // PASSWORD FIELD
+    // =====================================================
+
+    private JPanel createPasswordPanel() {
+
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.setBackground(WHITE);
+        wrapper.setBorder(new LineBorder(BORDER, 1));
+        wrapper.setPreferredSize(new Dimension(300, 46));
+        wrapper.setMaximumSize(
+                new Dimension(Integer.MAX_VALUE, 46)
+        );
+        wrapper.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        password.setFont(FONT);
+        password.setForeground(TEXT);
+        password.setBackground(WHITE);
+        password.setCaretColor(GOLD);
+        password.setEchoChar('•');
+        password.setBorder(new EmptyBorder(10, 13, 10, 5));
+
+        showPasswordButton = new JButton("HIỆN");
+        showPasswordButton.setFont(
+                new Font("Segoe UI", Font.BOLD, 9)
+        );
+        showPasswordButton.setForeground(GOLD);
+        showPasswordButton.setBackground(WHITE);
+        showPasswordButton.setBorder(
+                new EmptyBorder(0, 12, 0, 13)
+        );
+        showPasswordButton.setFocusPainted(false);
+        showPasswordButton.setContentAreaFilled(false);
+        showPasswordButton.setCursor(
+                Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        );
+
+        showPasswordButton.addActionListener(e -> togglePassword());
+
+        wrapper.add(password, BorderLayout.CENTER);
+        wrapper.add(showPasswordButton, BorderLayout.EAST);
+
+        addFocusEffect(password, wrapper);
+
+        return wrapper;
+    }
+
+    private void togglePassword() {
+
+        passwordVisible = !passwordVisible;
+
+        if (passwordVisible) {
+            password.setEchoChar((char) 0);
+            showPasswordButton.setText("ẨN");
+            showPasswordButton.setToolTipText("Ẩn mật khẩu");
+        } else {
+            password.setEchoChar('•');
+            showPasswordButton.setText("HIỆN");
+            showPasswordButton.setToolTipText("Hiện mật khẩu");
+        }
+
+        password.requestFocusInWindow();
+    }
+
+    // =====================================================
+    // INPUT HELPERS
+    // =====================================================
+
+    private JLabel createLabel(String text) {
+
+        JLabel label = new JLabel(text);
+        label.setFont(new Font("Segoe UI", Font.BOLD, 9));
+        label.setForeground(new Color(103, 102, 94));
+        label.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        return label;
+    }
+
+    private void styleInput(JTextField field) {
+
+        field.setFont(FONT);
+        field.setForeground(TEXT);
+        field.setBackground(WHITE);
+        field.setCaretColor(GOLD);
+
+        field.setBorder(BorderFactory.createCompoundBorder(
+                new LineBorder(BORDER, 1),
+                new EmptyBorder(10, 13, 10, 13)
+        ));
+
+        field.setPreferredSize(new Dimension(300, 46));
+        field.setMaximumSize(
+                new Dimension(Integer.MAX_VALUE, 46)
+        );
+
+        field.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        addFocusEffect(field, field);
+    }
+
+    private void addFocusEffect(
+            JTextField field,
+            JComponent wrapper
+    ) {
+
+        field.addFocusListener(new FocusAdapter() {
+
+            @Override
+            public void focusGained(FocusEvent e) {
+
+                wrapper.setBorder(
+                        new LineBorder(GOLD, 1)
+                );
+            }
+
+            @Override
+            public void focusLost(FocusEvent e) {
+
+                wrapper.setBorder(
+                        new LineBorder(BORDER, 1)
+                );
+            }
+        });
+    }
+
+    // =====================================================
+    // LOGIN BUTTON STYLE
+    // =====================================================
+
+    private void styleLoginButton(JButton button) {
+
+        button.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        button.setForeground(WHITE);
+        button.setBackground(DARK);
+
+        button.setFocusPainted(false);
+        button.setBorderPainted(false);
+        button.setOpaque(true);
+
+        button.setCursor(
+                Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        );
+
+        button.setPreferredSize(new Dimension(300, 49));
+        button.setMaximumSize(
+                new Dimension(Integer.MAX_VALUE, 49)
+        );
+
+        button.setAlignmentX(Component.LEFT_ALIGNMENT);
+
+        button.addMouseListener(new MouseAdapter() {
+
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                button.setBackground(DARK_LIGHT);
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                button.setBackground(DARK);
+            }
+        });
+    }
+
+    // =====================================================
+    // LOGIN LOGIC
+    // =====================================================
+
+    private void signIn() {
+
+        String u = username.getText().trim();
+        char[] pw = password.getPassword();
+
+        if (u.isBlank() || pw.length == 0) {
+
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Vui lòng nhập tên đăng nhập và mật khẩu.",
+                    "Thông báo",
+                    JOptionPane.WARNING_MESSAGE
+            );
+
+            Arrays.fill(pw, '\0');
+            return;
+        }
+
+        String role = null;
+
+        setLoginLoading(true);
+
+        try {
+
             ensureAuthSchema();
-            try(Connection c=DatabaseConnection.getConnection();PreparedStatement q=c.prepareStatement("SELECT password_hash,role,active FROM app_users WHERE username=?")){
-                q.setString(1,u);try(ResultSet rs=q.executeQuery()){
-                    if(!rs.next()||!rs.getBoolean("active")||!r.equals(rs.getString("role"))||!verify(pw,rs.getString("password_hash"))){JOptionPane.showMessageDialog(this,"Thông tin đăng nhập không chính xác hoặc tài khoản đã bị khóa.");return;}
+
+            try (Connection c = DatabaseConnection.getConnection();
+                 PreparedStatement q = c.prepareStatement(
+                         "SELECT password_hash, role, active "
+                                 + "FROM app_users WHERE username=?"
+                 )) {
+
+                q.setString(1, u);
+
+                try (ResultSet rs = q.executeQuery()) {
+
+                    if (!rs.next()
+                            || !rs.getBoolean("active")
+                            || !verify(pw, rs.getString("password_hash"))) {
+
+                        JOptionPane.showMessageDialog(
+                                this,
+                                "Tên đăng nhập hoặc mật khẩu không chính xác.",
+                                "Đăng nhập thất bại",
+                                JOptionPane.ERROR_MESSAGE
+                        );
+
+                        password.setText("");
+                        password.requestFocus();
+
+                        return;
+                    }
+
+                    role = rs.getString("role");
                 }
             }
-            if("ADMIN".equals(r)){new AdminClient(u).setVisible(true);dispose();return;}
-            System.setProperty("restaurant.username",u);System.setProperty("restaurant.host",host.getText().trim());System.setProperty("restaurant.port",port.getText().trim());
-            switch(r){case "STAFF"->new StaffClient().setVisible(true);case "KITCHEN"->new KitchenClient().setVisible(true);case "CASHIER"->new CashierClient().setVisible(true);}
+
+            // Save username
+            System.setProperty("restaurant.username", u);
+
+            // Open interface based on database role
+            switch (role) {
+
+                case "ADMIN" ->
+                        new AdminClient(u).setVisible(true);
+
+                case "STAFF" ->
+                        new StaffClient().setVisible(true);
+
+                case "KITCHEN" ->
+                        new KitchenClient().setVisible(true);
+
+                case "CASHIER" ->
+                        new CashierClient().setVisible(true);
+
+                default -> {
+
+                    JOptionPane.showMessageDialog(
+                            this,
+                            "Tài khoản chưa được cấp quyền hợp lệ.",
+                            "Không có quyền truy cập",
+                            JOptionPane.ERROR_MESSAGE
+                    );
+
+                    return;
+                }
+            }
+
             dispose();
-        }catch(Exception ex){JOptionPane.showMessageDialog(this,"Không thể đăng nhập: "+ex.getMessage()+"\nHãy kiểm tra MySQL và import database/restaurant_schema.sql.","Lỗi kết nối",JOptionPane.ERROR_MESSAGE);}
-    }
-    public static void ensureAuthSchema() throws Exception {
-        try(Connection c=DatabaseConnection.getConnection();Statement s=c.createStatement()){
-            s.executeUpdate("CREATE TABLE IF NOT EXISTS app_users(user_id BIGINT AUTO_INCREMENT PRIMARY KEY,username VARCHAR(60) NOT NULL UNIQUE,password_hash VARCHAR(255) NOT NULL,role VARCHAR(20) NOT NULL,full_name VARCHAR(120),active TINYINT(1) NOT NULL DEFAULT 1,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)");
-            s.executeUpdate("CREATE TABLE IF NOT EXISTS client_sessions(client_id VARCHAR(64) PRIMARY KEY,username VARCHAR(60) NOT NULL,role VARCHAR(20) NOT NULL,ip VARCHAR(64),hostname VARCHAR(255),login_time BIGINT NOT NULL,last_activity_time BIGINT NOT NULL,logout_time BIGINT NULL,status VARCHAR(16) NOT NULL,INDEX idx_client_status(status),INDEX idx_client_login(login_time))");
-            s.executeUpdate("CREATE TABLE IF NOT EXISTS sync_events(event_id BIGINT AUTO_INCREMENT PRIMARY KEY,node_id VARCHAR(80) NOT NULL,event_type VARCHAR(40) NOT NULL,event_data TEXT,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,INDEX idx_sync_created(created_at))");
+
+        } catch (Exception ex) {
+
+            JOptionPane.showMessageDialog(
+                    this,
+                    "Không thể đăng nhập.\n\n"
+                            + ex.getMessage()
+                            + "\n\nVui lòng kiểm tra MySQL và database.",
+                    "Lỗi kết nối",
+                    JOptionPane.ERROR_MESSAGE
+            );
+
+        } finally {
+
+            Arrays.fill(pw, '\0');
+            setLoginLoading(false);
         }
-        seed("admin","admin123","ADMIN","Administrator");seed("staff","123456","STAFF","Nhân viên phục vụ");seed("kitchen","123456","KITCHEN","Nhân viên bếp");seed("cashier","123456","CASHIER","Nhân viên thu ngân");
     }
+
+    private void setLoginLoading(boolean loading) {
+
+        loginButton.setEnabled(!loading);
+        loginButton.setText(
+                loading ? "ĐANG XÁC THỰC..." : "ĐĂNG NHẬP"
+        );
+
+        username.setEnabled(!loading);
+        password.setEnabled(!loading);
+    }
+
+    // =====================================================
+    // DATABASE SCHEMA
+    // =====================================================
+
+    public static void ensureAuthSchema() throws Exception {
+
+        try (Connection c = DatabaseConnection.getConnection();
+             Statement s = c.createStatement()) {
+
+            s.executeUpdate(
+                    "CREATE TABLE IF NOT EXISTS app_users("
+                            + "user_id BIGINT AUTO_INCREMENT PRIMARY KEY,"
+                            + "username VARCHAR(60) NOT NULL UNIQUE,"
+                            + "password_hash VARCHAR(255) NOT NULL,"
+                            + "role VARCHAR(20) NOT NULL,"
+                            + "full_name VARCHAR(120),"
+                            + "active TINYINT(1) NOT NULL DEFAULT 1,"
+                            + "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP"
+                            + ")"
+            );
+
+            s.executeUpdate(
+                    "CREATE TABLE IF NOT EXISTS client_sessions("
+                            + "client_id VARCHAR(64) PRIMARY KEY,"
+                            + "username VARCHAR(60) NOT NULL,"
+                            + "role VARCHAR(20) NOT NULL,"
+                            + "ip VARCHAR(64),"
+                            + "hostname VARCHAR(255),"
+                            + "login_time BIGINT NOT NULL,"
+                            + "last_activity_time BIGINT NOT NULL,"
+                            + "logout_time BIGINT NULL,"
+                            + "status VARCHAR(16) NOT NULL,"
+                            + "INDEX idx_client_status(status),"
+                            + "INDEX idx_client_login(login_time)"
+                            + ")"
+            );
+
+            s.executeUpdate(
+                    "CREATE TABLE IF NOT EXISTS sync_events("
+                            + "event_id BIGINT AUTO_INCREMENT PRIMARY KEY,"
+                            + "node_id VARCHAR(80) NOT NULL,"
+                            + "event_type VARCHAR(40) NOT NULL,"
+                            + "event_data TEXT,"
+                            + "created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,"
+                            + "INDEX idx_sync_created(created_at)"
+                            + ")"
+            );
+        }
+
+        /*
+         * Tạo tài khoản mẫu nếu chưa tồn tại.
+         * Nếu không muốn tự động tạo tài khoản mẫu,
+         * hãy bỏ 4 dòng seed bên dưới.
+         */
+
+        seed("admin", "admin123", "ADMIN", "Administrator");
+        seed("staff", "123456", "STAFF", "Nhân viên phục vụ");
+        seed("kitchen", "123456", "KITCHEN", "Nhân viên bếp");
+        seed("cashier", "123456", "CASHIER", "Nhân viên thu ngân");
+    }
+
+    // =====================================================
+    // PASSWORD HASHING - PBKDF2
+    // =====================================================
+
     public static String hash(char[] password) throws Exception {
-        byte[] salt=new byte[16];SecureRandom.getInstanceStrong().nextBytes(salt);PBEKeySpec spec=new PBEKeySpec(password,salt,120000,256);
-        byte[] key=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();spec.clearPassword();
-        return "PBKDF2$120000$"+Base64.getEncoder().encodeToString(salt)+"$"+Base64.getEncoder().encodeToString(key);
+
+        byte[] salt = new byte[16];
+        SecureRandom.getInstanceStrong().nextBytes(salt);
+
+        PBEKeySpec spec = new PBEKeySpec(
+                password,
+                salt,
+                120000,
+                256
+        );
+
+        try {
+
+            byte[] key = SecretKeyFactory
+                    .getInstance("PBKDF2WithHmacSHA256")
+                    .generateSecret(spec)
+                    .getEncoded();
+
+            return "PBKDF2$120000$"
+                    + Base64.getEncoder().encodeToString(salt)
+                    + "$"
+                    + Base64.getEncoder().encodeToString(key);
+
+        } finally {
+            spec.clearPassword();
+        }
     }
-    private static boolean verify(char[] password,String stored)throws Exception{
-        String[] p=stored.split("\\$");if(p.length!=4||!p[0].equals("PBKDF2"))return false;
-        byte[] salt=Base64.getDecoder().decode(p[2]), expected=Base64.getDecoder().decode(p[3]);PBEKeySpec spec=new PBEKeySpec(password,salt,Integer.parseInt(p[1]),expected.length*8);
-        byte[] actual=SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).getEncoded();spec.clearPassword();return MessageDigest.isEqual(expected,actual);
+
+    private static boolean verify(
+            char[] password,
+            String stored
+    ) throws Exception {
+
+        if (stored == null) {
+            return false;
+        }
+
+        String[] parts = stored.split("\\$");
+
+        if (parts.length != 4 || !parts[0].equals("PBKDF2")) {
+            return false;
+        }
+
+        byte[] salt;
+        byte[] expected;
+        int iterations;
+
+        try {
+
+            iterations = Integer.parseInt(parts[1]);
+            salt = Base64.getDecoder().decode(parts[2]);
+            expected = Base64.getDecoder().decode(parts[3]);
+
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
+
+        if (iterations < 10000
+                || iterations > 1000000
+                || expected.length != 32) {
+
+            return false;
+        }
+
+        PBEKeySpec spec = new PBEKeySpec(
+                password,
+                salt,
+                iterations,
+                expected.length * 8
+        );
+
+        try {
+
+            byte[] actual = SecretKeyFactory
+                    .getInstance("PBKDF2WithHmacSHA256")
+                    .generateSecret(spec)
+                    .getEncoded();
+
+            return MessageDigest.isEqual(expected, actual);
+
+        } finally {
+            spec.clearPassword();
+        }
     }
-    private static void seed(String u,String p,String r,String n)throws Exception{
-        try(Connection c=DatabaseConnection.getConnection();PreparedStatement q=c.prepareStatement("SELECT 1 FROM app_users WHERE username=?")){q.setString(1,u);try(ResultSet rs=q.executeQuery()){if(rs.next())return;}}
-        try(Connection c=DatabaseConnection.getConnection();PreparedStatement q=c.prepareStatement("INSERT INTO app_users(username,password_hash,role,full_name) VALUES(?,?,?,?)")){q.setString(1,u);q.setString(2,hash(p.toCharArray()));q.setString(3,r);q.setString(4,n);q.executeUpdate();}
+
+    // =====================================================
+    // SEED DEFAULT USERS
+    // =====================================================
+
+    private static void seed(
+            String username,
+            String rawPassword,
+            String role,
+            String fullName
+    ) throws Exception {
+
+        try (Connection c = DatabaseConnection.getConnection();
+             PreparedStatement q = c.prepareStatement(
+                     "SELECT 1 FROM app_users WHERE username=?"
+             )) {
+
+            q.setString(1, username);
+
+            try (ResultSet rs = q.executeQuery()) {
+
+                if (rs.next()) {
+                    return;
+                }
+            }
+        }
+
+        char[] password = rawPassword.toCharArray();
+
+        try (Connection c = DatabaseConnection.getConnection();
+             PreparedStatement q = c.prepareStatement(
+                     "INSERT INTO app_users "
+                             + "(username, password_hash, role, full_name) "
+                             + "VALUES (?, ?, ?, ?)"
+             )) {
+
+            q.setString(1, username);
+            q.setString(2, hash(password));
+            q.setString(3, role);
+            q.setString(4, fullName);
+
+            q.executeUpdate();
+
+        } finally {
+            Arrays.fill(password, '\0');
+        }
     }
-    public static void main(String[] args){SwingUtilities.invokeLater(()->new LoginApp().setVisible(true));}
+
+    // =====================================================
+    // MAIN
+    // =====================================================
+
+    public static void main(String[] args) {
+
+        System.setProperty(
+                "awt.useSystemAAFontSettings",
+                "on"
+        );
+
+        System.setProperty("swing.aatext", "true");
+
+        SwingUtilities.invokeLater(() -> {
+
+            try {
+                UIManager.setLookAndFeel(
+                        UIManager.getSystemLookAndFeelClassName()
+                );
+            } catch (Exception ignored) {
+            }
+
+            new LoginApp().setVisible(true);
+        });
+    }
+
+    // =====================================================
+    // SMALL HELPER
+    // =====================================================
+
+    private static int thirty() {
+        return 32;
+    }
 }
