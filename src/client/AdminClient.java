@@ -728,4 +728,4 @@ public class AdminClient extends JFrame {
     public static void main(String[] args){
         SwingUtilities.invokeLater(() -> new AdminClient("admin").setVisible(true));
     }
-}
+}   

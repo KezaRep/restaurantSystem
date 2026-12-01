@@ -18,9 +18,9 @@ import java.util.Map;
 
 /** Màn hình KDS riêng cho bếp, tối ưu để quan sát từ xa. */
 public class KitchenClient extends JFrame {
-    private static final Color BG = new Color(12, 18, 27), PANEL = new Color(23, 32, 45), CARD = new Color(39, 51, 68), CARD_HOT = new Color(65, 43, 43);
-    private static final Color TEXT = new Color(245, 248, 252), MUTED = new Color(164, 177, 193), BORDER = new Color(70, 84, 103);
-    private static final Color AMBER = new Color(255, 178, 0), BLUE = new Color(43, 117, 255), GREEN = new Color(20, 190, 103), RED = new Color(255, 72, 82);
+    private static final Color BG = new Color(244, 247, 251), PANEL = Color.WHITE, CARD = new Color(249, 251, 255), CARD_HOT = new Color(255, 241, 240);
+    private static final Color TEXT = new Color(23, 32, 51), MUTED = new Color(82, 99, 122), BORDER = new Color(203, 213, 225);
+    private static final Color AMBER = new Color(180, 83, 9), BLUE = new Color(29, 78, 216), GREEN = new Color(21, 128, 61), RED = new Color(185, 28, 28);
 
     private final Map<Long, Protocol.Order> orders = new LinkedHashMap<>();
     private final JPanel waitingColumn = columnBody(), cookingColumn = columnBody(), readyColumn = columnBody();
@@ -54,7 +54,7 @@ public class KitchenClient extends JFrame {
     private JPanel buildHeader() {
         JPanel header = new JPanel(new BorderLayout(22, 0)); header.setBackground(PANEL); header.setBorder(new EmptyBorder(18, 22, 18, 22));
         JPanel identity = new JPanel(new BorderLayout(14, 0)); identity.setOpaque(false);
-        JLabel mark = text("K", 25, true, BG); mark.setHorizontalAlignment(SwingConstants.CENTER); mark.setOpaque(true); mark.setBackground(AMBER); mark.setBorder(new EmptyBorder(10, 15, 10, 15)); identity.add(mark, BorderLayout.WEST);
+        JLabel mark = text("K", 25, true, TEXT); mark.setHorizontalAlignment(SwingConstants.CENTER); mark.setOpaque(true); mark.setBackground(new Color(254, 243, 199)); mark.setBorder(new EmptyBorder(10, 15, 10, 15)); identity.add(mark, BorderLayout.WEST);
         JPanel titles = new JPanel(new GridLayout(2, 1, 0, 2)); titles.setOpaque(false); titles.add(text("MÀN HÌNH BẾP", 22, true, TEXT)); titles.add(text("Theo dõi và xử lý đơn hàng theo thời gian thực", 12, false, MUTED)); identity.add(titles, BorderLayout.CENTER); header.add(identity, BorderLayout.WEST);
         JPanel status = new JPanel(new FlowLayout(FlowLayout.RIGHT, 16, 0)); status.setOpaque(false); status.add(text("ĐANG XỬ LÝ", 11, true, MUTED)); status.add(totalLabel); status.add(connection); status.add(clock);
         JButton refresh = headerButton("↻ Làm mới", PANEL); refresh.addActionListener(e -> { send(new Message(Message.Type.REQUEST_SNAPSHOT, "KITCHEN", 0, "")); renderBoard(); }); status.add(refresh); header.add(status, BorderLayout.EAST); return header;
@@ -94,7 +94,7 @@ public class KitchenClient extends JFrame {
         JPanel items = new JPanel(); items.setOpaque(false); items.setLayout(new BoxLayout(items, BoxLayout.Y_AXIS));
         for (Protocol.Order order : ticket.items) {
             Menu.Dish dish = Menu.get(order.dish()); String name = dish == null ? order.dish() : dish.name();
-            JPanel row = new JPanel(new BorderLayout(10, 0)); row.setOpaque(false); row.setBorder(new EmptyBorder(4, 0, 4, 0)); row.add(text(order.qty() + "×", 18, true, AMBER), BorderLayout.WEST);
+            JPanel row = new JPanel(new BorderLayout(14, 0)); row.setOpaque(false); row.setBorder(new EmptyBorder(5, 0, 5, 0)); row.add(text(order.qty() + "×", 18, true, AMBER), BorderLayout.WEST);
             JPanel detail = new JPanel(new GridLayout(order.note().isBlank() ? 1 : 2, 1, 0, 2)); detail.setOpaque(false); detail.add(text(name, 16, true, TEXT)); if (!order.note().isBlank()) detail.add(text("Ghi chú: " + order.note(), 12, false, AMBER)); row.add(detail, BorderLayout.CENTER); items.add(row);
         }
         card.add(items, BorderLayout.CENTER);
@@ -134,10 +134,11 @@ public class KitchenClient extends JFrame {
     }
 
     private void addPreview(int table, String dish, int qty, String note, long created) { long id = 80000L + orders.size() + 1; String status = table == 1 ? "NEW" : table == 6 ? "COOKING" : "READY"; orders.put(id, new Protocol.Order(id, table, dish, qty, status, created, note, "Bàn phục vụ")); }
+
     private void send(Message message) { if (net != null) net.send(message); }
-    private JButton headerButton(String value, Color background) { JButton b = new JButton(value); b.setFont(new Font("Segoe UI", Font.BOLD, 12)); b.setForeground(TEXT); b.setBackground(background); b.setFocusPainted(false); b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER, 1, true), new EmptyBorder(9, 12, 9, 12))); b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)); return b; }
+    private JButton headerButton(String value, Color background) { JButton b = new JButton(value); b.setFont(new Font("SansSerif", Font.BOLD, 13)); b.setForeground(TEXT); b.setBackground(background); b.setFocusPainted(false); b.setOpaque(true); b.setMargin(new Insets(9, 14, 9, 14)); b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER, 1, true), new EmptyBorder(2, 2, 2, 2))); b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)); return b; }
     private JLabel badge(String value, Color color) { JLabel l = text(value, 15, true, Color.WHITE); l.setHorizontalAlignment(SwingConstants.CENTER); l.setOpaque(true); l.setBackground(color.darker()); l.setBorder(new EmptyBorder(7, 11, 7, 11)); return l; }
-    private static JLabel text(String value, int size, boolean bold, Color color) { JLabel l = new JLabel(value); l.setFont(new Font("Segoe UI", bold ? Font.BOLD : Font.PLAIN, size)); l.setForeground(color); return l; }
+    private static JLabel text(String value, int size, boolean bold, Color color) { JLabel l = new JLabel(value); l.setFont(new Font("SansSerif", bold ? Font.BOLD : Font.PLAIN, size)); l.setForeground(color); return l; }
     private record Ticket(int table, String status, long created, List<Protocol.Order> items) { Ticket(int table, String status, long created) { this(table, status, created, new ArrayList<>()); } }
     public static void main(String[] args) { SwingUtilities.invokeLater(() -> new KitchenClient().setVisible(true)); }
 }
