@@ -3,6 +3,8 @@ package client;
 import model.Menu;
 import model.Message;
 import model.Protocol;
+import model.SettingsConfig;
+import ui.SettingsPanel;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
@@ -11,14 +13,14 @@ import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.math.BigDecimal;
 import java.text.NumberFormat;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /** Giao diện thu ngân độc lập: bàn/đơn bên trái, hóa đơn bên phải. */
 public class CashierClient extends JFrame {
@@ -28,7 +30,6 @@ public class CashierClient extends JFrame {
     private static final Color ORANGE = new Color(235, 128, 53);
     private static final Color ORANGE_SOFT = new Color(255, 236, 215);
     private static final Color GREEN = new Color(38, 174, 108);
-    private static final Color GREEN_SOFT = new Color(226, 244, 236);
     private static final Color TEXT = new Color(29, 35, 45);
     private static final Color MUTED = new Color(112, 120, 132);
     private static final Color BORDER = new Color(224, 228, 234);
@@ -37,12 +38,17 @@ public class CashierClient extends JFrame {
     private final Map<Long, Protocol.Order> orders = new LinkedHashMap<>();
     private final Map<Integer, Long> tableTotals = new LinkedHashMap<>();
     private final Map<Integer, List<BillItem>> bills = new LinkedHashMap<>();
+    private final Map<Integer, String> invoiceIds = new LinkedHashMap<>();
     private final JPanel orderList = new JPanel(), billList = new JPanel();
+    private final JPanel pages = new JPanel(new CardLayout());
     private final JLabel invoiceTitle = label("Chưa chọn bàn", 20, true, TEXT);
     private final JLabel subtotalLabel = label("0 đ", 13, true, TEXT);
     private final JLabel totalLabel = label("0 đ", 24, true, ORANGE);
+    private final JLabel taxLabel = label("0 đ", 13, true, TEXT);
+    private final JLabel invoiceIdLabel = label("Mã hóa đơn: --", 10, false, MUTED);
+    private final JLabel invoiceStatusLabel = label("Trạng thái: Chờ thanh toán", 10, true, ORANGE);
     private final JLabel changeLabel = label("0 đ", 16, true, GREEN);
-    private final JLabel connection = label("●  Chế độ xem thử", 11, false, MUTED);
+    private final JLabel connection = label("●  Offline", 11, false, MUTED);
     private final JLabel methodHint = label("Thanh toán tiền mặt", 11, false, MUTED);
     private final JTextField paidField = new JTextField(), discountField = new JTextField("0");
     private final JComboBox<String> paymentMethod = new JComboBox<>(new String[]{"Tiền mặt", "Chuyển khoản QR", "Thẻ ngân hàng"});
@@ -50,17 +56,21 @@ public class CashierClient extends JFrame {
     private NetworkClient net;
     private int selectedTable = -1;
     private long subtotal;
-    private boolean preview;
+    private long serverTax;
+    private boolean pendingPayment;
+    private int pendingPaymentTable = -1;
+    private String paymentRequestId;
+    private String viewMode = "ALL";
 
     public CashierClient() {
         super("RestaurantSystem · Thu ngân");
-        preview = System.getProperty("restaurant.username", "").isBlank();
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setDefaultCloseOperation(WindowConstants.DO_NOTHING_ON_CLOSE);
         setSize(1380, 860);
         setMinimumSize(new Dimension(1100, 700));
         setLocationRelativeTo(null);
         buildWindow();
         initNetwork();
+        addWindowListener(new java.awt.event.WindowAdapter() { @Override public void windowClosing(java.awt.event.WindowEvent e) { logout(); } });
     }
 
     private void buildWindow() {
@@ -76,7 +86,10 @@ public class CashierClient extends JFrame {
         columns.add(leftColumn(), BorderLayout.CENTER);
         columns.add(invoiceColumn(), BorderLayout.EAST);
         main.add(columns, BorderLayout.CENTER);
-        root.add(main, BorderLayout.CENTER);
+        pages.add(main, "cashier");
+        pages.add(new SettingsPanel(System.getProperty("restaurant.username", "cashier"), "CASHIER", this::applySettings, () -> showPage("cashier"), this::changePassword), "settings");
+        pages.setOpaque(false);
+        root.add(pages, BorderLayout.CENTER);
         setContentPane(root);
         render();
     }
@@ -106,21 +119,18 @@ public class CashierClient extends JFrame {
         };
         for (int i = 0; i < nav.length; i++) {
             JButton b = navButton(nav[i][0], nav[i][1], i == 2);
-            if (i == 3) b.addActionListener(e -> {
-                send(new Message(Message.Type.REQUEST_PAYMENT_HISTORY, "CASHIER", 0, ""));
-                showHistory();
-            });
+            if (i == 0) b.addActionListener(e -> { viewMode = "ALL"; render(); notice("Đã mở Tổng quan"); });
+            if (i == 1) b.addActionListener(e -> { viewMode = "SERVING"; render(); });
+            if (i == 2) b.addActionListener(e -> { viewMode = "PENDING"; render(); });
+            if (i == 3) b.addActionListener(e -> { send(new Message(Message.Type.REQUEST_PAYMENT_HISTORY, "CASHIER", 0, "")); showHistory(); });
+            if (i == 4) b.addActionListener(e -> showSettingsPage());
             p.add(b);
             p.add(Box.createVerticalStrut(12));
         }
         p.add(Box.createVerticalGlue());
 
         JButton out = navButton("↪", "Đăng xuất", false);
-        out.addActionListener(e -> {
-            if (net != null) net.close();
-            dispose();
-            new LoginApp().setVisible(true);
-        });
+        out.addActionListener(e -> logout());
         p.add(out);
         return p;
     }
@@ -197,6 +207,7 @@ public class CashierClient extends JFrame {
         header.setOpaque(false);
         header.add(invoiceTitle, BorderLayout.WEST);
         header.add(label("HÓA ĐƠN", 10, true, MUTED), BorderLayout.SOUTH);
+        header.add(invoiceStatusLabel, BorderLayout.EAST);
         p.add(header, BorderLayout.NORTH);
 
         billList.setLayout(new BoxLayout(billList, BoxLayout.Y_AXIS));
@@ -216,6 +227,8 @@ public class CashierClient extends JFrame {
         p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
         p.add(summaryLine("Tạm tính", subtotalLabel));
         p.add(inputBox("GIẢM GIÁ (VNĐ)", discountField));
+        discountField.addActionListener(e -> requestSelectedBill());
+        p.add(summaryLine("Thuế", taxLabel));
         p.add(Box.createVerticalStrut(5));
         JPanel divider = new JPanel();
         divider.setBackground(BORDER);
@@ -228,6 +241,7 @@ public class CashierClient extends JFrame {
         totalRow.add(label("TỔNG TIỀN", 12, true, TEXT), BorderLayout.WEST);
         totalRow.add(totalLabel, BorderLayout.EAST);
         p.add(totalRow);
+        p.add(invoiceIdLabel);
         p.add(Box.createVerticalStrut(9));
 
         JPanel methodRow = new JPanel(new BorderLayout(8, 0));
@@ -303,7 +317,7 @@ public class CashierClient extends JFrame {
         JPanel head = new JPanel(new BorderLayout());
         head.setOpaque(false);
         head.add(label("Bàn " + String.format("%02d", table), 16, true, TEXT), BorderLayout.WEST);
-        head.add(label("Đơn #" + (900000 + table), 11, false, MUTED), BorderLayout.EAST);
+        head.add(label(invoiceIds.getOrDefault(table, "Hóa đơn từ server"), 11, false, MUTED), BorderLayout.EAST);
         p.add(head, BorderLayout.NORTH);
 
         JPanel mid = new JPanel(new BorderLayout());
@@ -318,7 +332,7 @@ public class CashierClient extends JFrame {
                 active ? ORANGE : TEXT);
         select.addActionListener(e -> {
             selectedTable = table;
-            send(new Message(Message.Type.REQUEST_CHECKOUT, "CASHIER", table, ""));
+            send(new Message(Message.Type.REQUEST_CHECKOUT, "CASHIER", table, discountField.getText().trim()));
             render();
         });
         p.add(select, BorderLayout.SOUTH);
@@ -327,18 +341,11 @@ public class CashierClient extends JFrame {
 
     private void render() {
         orderList.removeAll();
-        if (tableTotals.isEmpty() && preview) {
-            tableTotals.put(1, 405000L);
-            tableTotals.put(2, 280000L);
-            tableTotals.put(4, 175000L);
-            bills.put(1, List.of(new BillItem("Bò bít tết", 2, 189000), new BillItem("Trà đào cam sả", 1, 49000)));
-            bills.put(2, List.of(new BillItem("Burger bò phô mai", 2, 139000)));
-            bills.put(4, List.of(new BillItem("Mì Ý sốt bò", 1, 129000), new BillItem("Nước ép cam", 1, 45000)));
-        }
         if (tableTotals.isEmpty()) {
             orderList.add(label("Không có bàn chờ thanh toán", 14, false, MUTED));
         } else {
             for (Map.Entry<Integer, Long> entry : tableTotals.entrySet()) {
+                if (!matchesView(entry.getKey())) continue;
                 orderList.add(orderCard(entry.getKey(), entry.getValue(),
                         bills.getOrDefault(entry.getKey(), List.of()).size()));
                 orderList.add(Box.createVerticalStrut(10));
@@ -354,6 +361,8 @@ public class CashierClient extends JFrame {
         subtotal = 0;
         List<BillItem> items = bills.getOrDefault(selectedTable, List.of());
         invoiceTitle.setText(selectedTable < 1 ? "Chưa chọn bàn" : "Bàn " + String.format("%02d", selectedTable));
+        invoiceIdLabel.setText("Mã hóa đơn: " + (selectedTable < 1 ? "--" : invoiceIds.getOrDefault(selectedTable, "--")));
+        invoiceStatusLabel.setText("Trạng thái: " + (selectedTable < 1 ? "Chưa chọn" : "Chờ thanh toán"));
         for (BillItem item : items) {
             subtotal += (long) item.price() * item.qty();
             billList.add(itemRow(item));
@@ -361,12 +370,18 @@ public class CashierClient extends JFrame {
         }
         if (items.isEmpty()) billList.add(label("Chọn một bàn để xem chi tiết hóa đơn", 13, false, MUTED));
         long discount = parseLong(discountField.getText());
-        long finalTotal = Math.max(0, subtotal - discount);
+        long finalTotal = Math.max(0, subtotal - discount + serverTax);
         subtotalLabel.setText(money(subtotal));
         totalLabel.setText(money(finalTotal));
         calculateChange();
         billList.revalidate();
         billList.repaint();
+    }
+
+    private boolean matchesView(int table) {
+        if ("ALL".equals(viewMode)) return true;
+        boolean hasServing = orders.values().stream().anyMatch(o -> o.table() == table && Set.of("NEW", "COOKING").contains(o.status()));
+        return "SERVING".equals(viewMode) ? hasServing : !hasServing;
     }
 
     private JPanel itemRow(BillItem item) {
@@ -386,25 +401,24 @@ public class CashierClient extends JFrame {
 
     private void calculateChange() {
         long paid = parseLong(paidField.getText()), discount = parseLong(discountField.getText());
-        long due = Math.max(0, subtotal - discount);
+        long due = Math.max(0, subtotal - discount + serverTax);
         changeLabel.setText(money(Math.max(0, paid - due)));
         changeLabel.setForeground(paid >= due && due > 0 ? GREEN : ORANGE);
     }
 
     private void pay() {
         if (selectedTable < 1) { notice("Vui lòng chọn bàn cần thanh toán"); return; }
-        long paid = parseLong(paidField.getText()), due = Math.max(0, subtotal - parseLong(discountField.getText()));
+        long paid = parseLong(paidField.getText()), due = Math.max(0, subtotal - parseLong(discountField.getText()) + serverTax);
         if (due <= 0) { notice("Hóa đơn chưa có món"); return; }
-        if (paymentMethod.getSelectedIndex() == 0 && paid < due) { notice("Tiền khách đưa chưa đủ"); return; }
+        if (paid < due) { notice("Số tiền khách thanh toán chưa đủ"); return; }
         if (JOptionPane.showConfirmDialog(this, "Xác nhận thanh toán Bàn " + selectedTable + " với tổng " + money(due) + "?", "Xác nhận thanh toán", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
         String method = paymentMethod.getSelectedIndex() == 0 ? "CASH" : paymentMethod.getSelectedIndex() == 1 ? "TRANSFER" : "CARD";
-        send(new Message(Message.Type.CONFIRM_PAYMENT, "CASHIER", selectedTable, method));
-        history.add("Bàn " + selectedTable + " · " + money(due) + " · " + method + " · " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM HH:mm")));
-        tableTotals.remove(selectedTable);
-        bills.remove(selectedTable);
-        selectedTable = -1;
-        paidField.setText("");
-        render();
+        String confirmation = "CASH".equals(method) ? "" : "CONFIRMED_MANUAL";
+        if (!"CASH".equals(method) && JOptionPane.showConfirmDialog(this, "Xác nhận đã nhận tiền " + method + " thủ công?\nChưa có kết nối payment gateway.", "Xác nhận thủ công", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        pendingPayment = true; pendingPaymentTable = selectedTable;
+        if (paymentRequestId == null || !pendingPayment) paymentRequestId = java.util.UUID.randomUUID().toString();
+        send(new Message(Message.Type.CONFIRM_PAYMENT, "CASHIER", selectedTable, method + "\t" + paid + "\t" + parseLong(discountField.getText()) + "\t" + confirmation + "\t" + paymentRequestId));
+        notice("Đang chờ server xác nhận thanh toán…");
     }
 
     private void printInvoice() {
@@ -412,17 +426,14 @@ public class CashierClient extends JFrame {
         JOptionPane.showMessageDialog(this, "Đã gửi hóa đơn Bàn " + selectedTable + " đến máy in.", "In hóa đơn", JOptionPane.INFORMATION_MESSAGE);
     }
 
+    private void requestSelectedBill() {
+        if (selectedTable > 0) send(new Message(Message.Type.REQUEST_CHECKOUT, "CASHIER", selectedTable, discountField.getText().trim()));
+    }
+
     private void showQrDialog() {
-        JPanel qr = new JPanel(new BorderLayout(0, 10));
-        qr.setPreferredSize(new Dimension(230, 260));
-        JLabel code = label("▦\nQR", 48, true, NAVY);
-        code.setHorizontalAlignment(SwingConstants.CENTER);
-        code.setOpaque(true);
-        code.setBackground(WHITE);
-        code.setBorder(BorderFactory.createLineBorder(NAVY, 8));
-        qr.add(code, BorderLayout.CENTER);
-        qr.add(label("Quét mã để thanh toán chuyển khoản", 12, false, TEXT), BorderLayout.SOUTH);
-        JOptionPane.showMessageDialog(this, qr, "Mã QR thanh toán", JOptionPane.PLAIN_MESSAGE);
+        String payload = System.getProperty("restaurant.bank.qr.payload", "").trim();
+        String message = payload.isBlank() ? "Chưa cấu hình nội dung QR ngân hàng.\nVui lòng dùng thông tin chuyển khoản đã cấu hình và xác nhận thủ công." : "Nội dung QR hợp lệ:\n" + payload + "\n\nĐây là thanh toán thủ công, chưa tích hợp gateway.";
+        JOptionPane.showMessageDialog(this, message, "Thanh toán chuyển khoản", JOptionPane.INFORMATION_MESSAGE);
     }
 
     private void showHistory() {
@@ -433,29 +444,58 @@ public class CashierClient extends JFrame {
         JOptionPane.showMessageDialog(this, new JScrollPane(area), "Lịch sử giao dịch", JOptionPane.INFORMATION_MESSAGE);
     }
 
+    private void renderPaymentHistory(String data) {
+        history.clear();
+        for (String line : data.split("\\n")) {
+            if (!line.startsWith("H\t")) continue;
+            String[] p = line.split("\t", -1);
+            if (p.length >= 6) history.add("Hóa đơn " + decode(p[1]) + " · Bàn " + p[2] + " · " + money(parseLong(p[3])) + " · " + decode(p[5]));
+        }
+    }
+
+    private String decode(String value) { try { return Protocol.decode(value); } catch (RuntimeException e) { return value; } }
+
+    private void showSettingsPage() { showPage("settings"); }
+    private void showPage(String name) { ((CardLayout) pages.getLayout()).show(pages, name); }
+    private void applySettings(SettingsConfig settings) {
+        SettingsConfig.Connection c = settings.connection();
+        System.setProperty("restaurant.host", c.primaryHost());
+        System.setProperty("restaurant.port", String.valueOf(c.primaryPort()));
+        if (net != null) { net.configure(c); net.close(); net.setUsername(settings.account().username()); net.connect(c.primaryHost(), c.primaryPort(), c.backupHost(), c.backupPort()); }
+        showPage("cashier");
+    }
+    private void changePassword(String oldPassword, String newPassword) { send(new Message(Message.Type.CHANGE_PASSWORD, "CASHIER", 0, Protocol.encode(oldPassword) + "\t" + Protocol.encode(newPassword))); }
+
+    private void logout() {
+        if (JOptionPane.showConfirmDialog(this, "Bạn có chắc muốn đăng xuất?", "Xác nhận", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        if (net != null) net.close(); dispose(); new LoginApp().setVisible(true);
+    }
+
     private void initNetwork() {
         String user = System.getProperty("restaurant.username", "");
         net = new NetworkClient("CASHIER",
                 m -> SwingUtilities.invokeLater(() -> receive(m)),
                 s -> SwingUtilities.invokeLater(() -> {
                     connection.setText(s);
-                    connection.setForeground(s.startsWith("Đã") ? GREEN : ORANGE);
+                    connection.setForeground(s.startsWith("Online") ? GREEN : s.startsWith("Offline") ? new Color(205, 65, 65) : ORANGE);
                 }));
         net.setUsername(user.isBlank() ? "cashier" : user);
+        SettingsConfig.Connection savedConnection = service.SettingsService.load(user.isBlank() ? "cashier" : user, "CASHIER").connection();
+        net.configure(savedConnection);
         if (!user.isBlank()) {
-            String host = System.getProperty("restaurant.host", "localhost");
-            try {
-                int p = Integer.parseInt(System.getProperty("restaurant.port", "1099"));
-                net.connect(host, p, host, p == 1099 ? 1100 : 1099);
-            } catch (NumberFormatException ignored) {}
+            net.connect(savedConnection.primaryHost(), savedConnection.primaryPort(),
+                    savedConnection.backupHost(), savedConnection.backupPort());
         }
     }
 
     private void receive(Message message) {
+        if (message.getType() == Message.Type.MENU_UPDATE) { Menu.applyServerSnapshot(message.getContent()); return; }
         if (message.getType() == Message.Type.SNAPSHOT) {
+            if (pendingPayment) return;
             orders.clear();
             tableTotals.clear();
             bills.clear();
+            invoiceIds.clear();
             for (String line : message.getContent().split("\\n")) {
                 try {
                     if (line.isBlank()) continue;
@@ -474,19 +514,32 @@ public class CashierClient extends JFrame {
             parseBill(message.getTableNo(), message.getContent());
             render();
         } else if (message.getType() == Message.Type.PAYMENT_DONE) {
-            tableTotals.remove(message.getTableNo());
-            bills.remove(message.getTableNo());
-            render();
+            if (pendingPayment && message.getTableNo() == pendingPaymentTable) {
+                history.add("Bàn " + message.getTableNo() + " · " + message.getContent());
+                tableTotals.remove(message.getTableNo()); bills.remove(message.getTableNo()); invoiceIds.remove(message.getTableNo());
+                pendingPayment = false; pendingPaymentTable = -1; selectedTable = -1; paidField.setText(""); discountField.setText("0"); render();
+                paymentRequestId = null;
+                send(new Message(Message.Type.REQUEST_SNAPSHOT, "CASHIER", 0, ""));
+            }
         } else if (message.getType() == Message.Type.PAYMENT_HISTORY) {
-            history.add("Dữ liệu lịch sử đã được đồng bộ từ máy chủ");
-            showHistory();
+            renderPaymentHistory(message.getContent()); showHistory();
+        } else if (message.getType() == Message.Type.ERROR) {
+            if (pendingPayment) { notice("Thanh toán chưa được xác nhận: " + message.getContent() + ". Có thể thử lại với cùng requestId."); }
+            else notice(message.getContent());
+        } else if (message.getType() == Message.Type.ADMIN_RESPONSE) {
+            notice(message.getContent());
         }
     }
 
     private void parseBill(int table, String content) {
         List<BillItem> items = new ArrayList<>();
         long total = 0;
+        long serverSubtotal = 0, serverDiscount = 0, serverTaxValue = 0;
         for (String line : content.split("\\n")) {
+            if (line.startsWith("INVOICE\t")) { invoiceIds.put(table, line.substring(8)); continue; }
+            if (line.startsWith("SUBTOTAL\t")) { serverSubtotal = parseLong(line.substring(9)); continue; }
+            if (line.startsWith("DISCOUNT\t")) { serverDiscount = parseLong(line.substring(9)); continue; }
+            if (line.startsWith("TAX\t")) { serverTaxValue = parseLong(line.substring(4)); continue; }
             if (line.startsWith("TOTAL\t")) { total = parseLong(line.substring(6)); continue; }
             String[] p = line.split("\t");
             if (p.length >= 4) items.add(new BillItem(p[0], (int) parseLong(p[1]), (int) parseLong(p[2])));
@@ -494,10 +547,16 @@ public class CashierClient extends JFrame {
         selectedTable = table;
         bills.put(table, items);
         tableTotals.put(table, total);
+        subtotal = serverSubtotal; serverTax = serverTaxValue; subtotalLabel.setText(money(serverSubtotal)); taxLabel.setText(money(serverTax));
+        discountField.setText(String.valueOf(serverDiscount)); totalLabel.setText(money(total)); calculateChange();
     }
 
     private long parseLong(String value) {
-        try { return Long.parseLong(value.replace(".", "").replace(",", "").replace("đ", "").trim()); }
+        try {
+            String clean = value.replace("đ", "").trim();
+            if (clean.matches("-?\\d+\\.\\d{1,2}")) return new BigDecimal(clean).longValue();
+            return Long.parseLong(clean.replace(".", "").replace(",", ""));
+        }
         catch (Exception e) { return 0; }
     }
 

@@ -109,4 +109,20 @@ public final class Menu {
                         || d.category().toLowerCase().contains(k))
                 .collect(Collectors.toList());
     }
+
+    /** Applies the authoritative menu snapshot broadcast by the admin server. */
+    public static synchronized void applyServerSnapshot(String payload) {
+        if (payload == null || !payload.startsWith("FOODS")) return;
+        List<Dish> loaded = new ArrayList<>();
+        for (String line : payload.split("\\n")) {
+            String[] p = line.split("\\t", -1);
+            if (p.length < 6 || !"FOOD".equals(p[0]) || !Boolean.parseBoolean(p[5])) continue;
+            String category = Protocol.decode(p[3]);
+            String icon = category.equals("Đồ uống") ? "TEA" : category.equals("Tráng miệng") ? "CAKE" : category.equals("Khai vị") ? "SALAD" : "STEAK";
+            loaded.add(new Dish(code(Integer.parseInt(p[1])), Protocol.decode(p[2]), category, new java.math.BigDecimal(p[4]).intValue(), icon, "Được cập nhật từ hệ thống quản trị"));
+        }
+        ITEMS.clear(); ITEMS.addAll(loaded);
+    }
+
+    private static String code(int id) { return id <= 6 ? "A%02d".formatted(id) : id <= 14 ? "M%02d".formatted(id - 6) : id <= 18 ? "D%02d".formatted(id - 14) : id <= 24 ? "B%02d".formatted(id - 18) : String.valueOf(id); }
 }

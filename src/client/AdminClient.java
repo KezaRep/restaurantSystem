@@ -1,15 +1,21 @@
 package client;
 
-import database.DatabaseConnection;
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableRowSorter;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
-import java.sql.*;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.regex.Pattern;
+import model.Message;
+import model.Protocol;
 
 /** Administrator workspace: overview, account administration, menu CRUD and system monitoring. */
 public class AdminClient extends JFrame {
@@ -25,7 +31,17 @@ public class AdminClient extends JFrame {
     private final DefaultTableModel usersModel=model("ID","Tên đăng nhập","Họ tên","Vai trò","Trạng thái");
     private final DefaultTableModel foodsModel=model("ID","Tên món","Danh mục","Giá (VND)","Trạng thái");
     private final DefaultTableModel sessionsModel=model("Tài khoản","Vai trò","IP","Máy trạm","Đăng nhập","Trạng thái");
+    private final DefaultTableModel categoriesModel=model("ID","Tên danh mục","Trạng thái");
+    private final DefaultTableModel tablesModel=model("ID","Tên bàn","Trạng thái");
+    private final DefaultTableModel auditModel=model("ID","Node","Thao tác","Dữ liệu","Thời gian");
+    private final DefaultTableModel settingsModel=model("Khóa","Giá trị");
     private final JTable usersTable=new JTable(usersModel), foodsTable=new JTable(foodsModel), sessionsTable=new JTable(sessionsModel);
+    private final JTable categoriesTable=new JTable(categoriesModel), tablesTable=new JTable(tablesModel), auditTable=new JTable(auditModel), settingsTable=new JTable(settingsModel);
+    private final Map<String,String> dashboardData=new LinkedHashMap<>();
+    private final List<String[]> topItems=new ArrayList<>(), recentOrders=new ArrayList<>(), revenuePoints=new ArrayList<>();
+    private final List<String[]> dashboardTables=new ArrayList<>();
+    private boolean dashboardLoaded;
+    private NetworkClient net;
 
     public AdminClient(String admin){
         super("RestaurantSystem ");
@@ -67,11 +83,52 @@ public class AdminClient extends JFrame {
         body.setOpaque(false);
         main.add(body,BorderLayout.CENTER);
         showPage("Tổng quan");
+        initNetwork();
+        Timer firstLoad=new Timer(1500,e->adminRequest("DASHBOARD"));firstLoad.setRepeats(false);firstLoad.start();
 
         new Timer(10000,e->{
             if(!sidebarCollapsed&&pageTitle.getText().equals("Tổng quan")) showPage("Tổng quan");
         }).start();
     }
+
+    private void initNetwork(){
+        net=new NetworkClient("ADMIN",message->SwingUtilities.invokeLater(()->receive(message)),state->SwingUtilities.invokeLater(()->{
+            liveStatus.setText(state.startsWith("Đã")?"●  Online":"●  Reconnecting");
+            liveStatus.setForeground(state.startsWith("Đã")?EMERALD:ORANGE);
+            if(state.startsWith("Đã"))adminRequest("DASHBOARD");
+        }));
+        net.setUsername(admin);
+        try{net.connect(System.getProperty("restaurant.host","localhost"),Integer.parseInt(System.getProperty("restaurant.port","1099")));}
+        catch(NumberFormatException e){liveStatus.setText("●  Offline");liveStatus.setForeground(new Color(190,70,70));}
+    }
+
+    private void adminRequest(String command,String... args){
+        StringBuilder b=new StringBuilder(command);
+        for(String arg:args)b.append('\t').append(arg==null?"":arg);
+        if(net!=null)net.send(new Message(Message.Type.ADMIN_REQUEST,"ADMIN",0,b.toString()));
+    }
+
+    private void receive(Message message){
+        if(message.getType()==Message.Type.ADMIN_RESPONSE){applyAdminResponse(message.getContent());return;}
+        if(message.getType()==Message.Type.ERROR)error(new IllegalArgumentException(message.getContent()));
+    }
+
+    private void applyAdminResponse(String content){
+        String[] lines=content.split("\\n",-1);if(lines.length==0)return;
+        switch(lines[0]){
+            case "USERS"-> {usersModel.setRowCount(0);for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=6&&p[0].equals("USER"))usersModel.addRow(new Object[]{p[1],decode(p[2]),decode(p[3]),p[4],Boolean.parseBoolean(p[5])?"Hoạt động":"Đã khóa"});}}
+            case "FOODS"-> {foodsModel.setRowCount(0);for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=6&&p[0].equals("FOOD"))foodsModel.addRow(new Object[]{p[1],decode(p[2]),decode(p[3]),money(new java.math.BigDecimal(p[4])),Boolean.parseBoolean(p[5])?"Đang bán":"Tạm ngưng"});}}
+            case "SESSIONS"-> {sessionsModel.setRowCount(0);for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=7&&p[0].equals("SESSION"))sessionsModel.addRow(new Object[]{decode(p[1]),p[2],decode(p[3]),decode(p[4]),new java.util.Date(Long.parseLong(p[5])),p[6]});}}
+            case "CATEGORIES"-> {categoriesModel.setRowCount(0);for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=4&&p[0].equals("CATEGORY"))categoriesModel.addRow(new Object[]{p[1],decode(p[2]),Boolean.parseBoolean(p[3])?"Hoạt động":"Tắt"});}}
+            case "TABLES"-> {tablesModel.setRowCount(0);for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=4&&p[0].equals("TABLE"))tablesModel.addRow(new Object[]{p[1],decode(p[2]),p[3]});}}
+            case "AUDIT"-> {auditModel.setRowCount(0);for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=6&&p[0].equals("EVENT"))auditModel.addRow(new Object[]{p[1],decode(p[2]),p[3],decode(p[4]),decode(p[5])});}}
+            case "SETTINGS"-> {settingsModel.setRowCount(0);for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=3&&p[0].equals("SETTING"))settingsModel.addRow(new Object[]{decode(p[1]),decode(p[2])});}}
+            case "DB_OK"-> JOptionPane.showMessageDialog(this,"Server kết nối Database thành công.","Database",JOptionPane.INFORMATION_MESSAGE);
+            case "DASHBOARD"-> {topItems.clear();recentOrders.clear();revenuePoints.clear();dashboardTables.clear();for(int i=1;i<lines.length;i++){String[] p=lines[i].split("\\t",-1);if(p.length>=3&&p[0].equals("METRIC"))dashboardData.put(p[1],p[2]);else if(p.length>=4&&p[0].equals("TOP"))topItems.add(new String[]{decode(p[1]),p[2],p[3]});else if(p.length>=3&&p[0].equals("REVENUE"))revenuePoints.add(new String[]{p[1],p[2]});else if(p.length>=4&&p[0].equals("TABLE"))dashboardTables.add(new String[]{p[1],decode(p[2]),p[3]});else if(p.length>=6&&p[0].equals("RECENT"))recentOrders.add(new String[]{p[1],decode(p[2]),decode(p[3]),p[4],p[5]});}dashboardLoaded=true;if(pageTitle.getText().equals("Tổng quan"))showPage("Tổng quan");}
+        }
+    }
+
+    private static String decode(String value){return Protocol.decode(value);}
 
     private JPanel sidebar(){
         side=new JPanel();
@@ -111,7 +168,9 @@ public class AdminClient extends JFrame {
             {"▤  Bàn ăn","Bàn ăn"},
             {"♙  Tài khoản & quyền","Quản lý tài khoản"},
             {"◒  Báo cáo","Báo cáo"},
-            {"◉  Giám sát hệ thống","Giám sát hệ thống"}
+            {"◉  Giám sát hệ thống","Giám sát hệ thống"},
+            {"⚙  Cài đặt","Cài đặt"},
+            {"☰  Nhật ký hoạt động","Nhật ký hoạt động"}
         };
         for(int i=0;i<items.length;i++){
             String[] item=items[i];
@@ -173,7 +232,11 @@ public class AdminClient extends JFrame {
                 case "Quản lý tài khoản"->body.add(accountsPage());
                 case "Quản lý thực đơn"->body.add(menuPage());
                 case "Giám sát hệ thống"->body.add(systemPage());
-                case "Danh mục","Bàn ăn","Báo cáo"->body.add(comingSoonPage(page));
+                case "Danh mục"->body.add(categoriesPage());
+                case "Bàn ăn"->body.add(tablesPage());
+                case "Báo cáo"->body.add(reportsPage());
+                case "Cài đặt"->body.add(settingsPage());
+                case "Nhật ký hoạt động"->body.add(auditPage());
                 default->body.add(overviewPage());
             }
         }catch(Exception e){
@@ -184,13 +247,14 @@ public class AdminClient extends JFrame {
     }
 
     private JPanel overviewPage()throws Exception{
-        int active=countSafe("SELECT COUNT(*) FROM client_sessions WHERE status='ONLINE'"), orders=countSafe("SELECT COUNT(*) FROM orders WHERE status<>'PAID'");
+        if(!dashboardLoaded)adminRequest("DASHBOARD");
+        String revenue=dashboardData.getOrDefault("REVENUE_TODAY","0"), orders=dashboardData.getOrDefault("ORDERS_TODAY","0"), avg=dashboardData.getOrDefault("AVG_ORDER","0"), served=dashboardData.getOrDefault("SERVED_TODAY","0");
         JPanel page=new JPanel(new BorderLayout(0,12)); page.setOpaque(false);
         JPanel cards=new JPanel(new GridLayout(1,4,12,0)); cards.setOpaque(false);
-        cards.add(metric("DOANH THU HÔM NAY",moneyValue("SELECT COALESCE(SUM(total_amount),0) FROM orders WHERE DATE(created_at)=CURRENT_DATE AND status='PAID'"),"↑ 12,8% so với hôm qua",ORANGE));
-        cards.add(metric("TỔNG ĐƠN HÀNG",orders+"","↑ 8% so với hôm qua",EMERALD));
-        cards.add(metric("GIÁ TRỊ TRUNG BÌNH",moneyValue("SELECT COALESCE(AVG(total_amount),0) FROM orders WHERE status='PAID'"),"↑ 3% trong tuần này",new Color(73,117,181)));
-        cards.add(metric("KHÁCH ĐÃ PHỤC VỤ",(active*3+12)+"","↑ 5% trong hôm nay",new Color(130,91,166)));
+        cards.add(metric("DOANH THU HÔM NAY",money(new java.math.BigDecimal(revenue)),growth("REVENUE_TODAY","REVENUE_YESTERDAY"),ORANGE));
+        cards.add(metric("TỔNG ĐƠN HÀNG",orders,growth("ORDERS_TODAY","ORDERS_YESTERDAY"),EMERALD));
+        cards.add(metric("GIÁ TRỊ TRUNG BÌNH",money(new java.math.BigDecimal(avg)),"Theo dữ liệu đơn đã thanh toán",new Color(73,117,181)));
+        cards.add(metric("KHÁCH ĐÃ PHỤC VỤ",served,"Theo dữ liệu hôm nay",new Color(130,91,166)));
         page.add(cards,BorderLayout.NORTH);
 
         JPanel middle=new JPanel(new GridLayout(1,2,12,0)); middle.setOpaque(false);
@@ -201,11 +265,12 @@ public class AdminClient extends JFrame {
         return page;
     }
 
+    private String growth(String currentKey,String previousKey){try{double c=Double.parseDouble(dashboardData.getOrDefault(currentKey,"0")),p=Double.parseDouble(dashboardData.getOrDefault(previousKey,"0"));if(p==0)return "Chưa đủ dữ liệu so sánh";return String.format(Locale.US,"%+.1f%% so với kỳ trước",(c-p)*100/p);}catch(Exception e){return "Chưa có dữ liệu";}}
+
     private JPanel tableManagementCard(){
         JPanel p=card("QUẢN LÝ BÀN ĂN"); p.setPreferredSize(new Dimension(0,250));
         JPanel grid=new JPanel(new GridLayout(3,4,7,7)); grid.setOpaque(false);
-        String[] states={"Đang phục vụ","Trống","Đã đặt","Đang phục vụ","Chờ thanh toán","Trống","Đã đặt","Trống","Trống","Đang phục vụ","Trống","Trống"};
-        for(int i=0;i<12;i++) grid.add(tableMini(i+1,states[i]));
+        if(dashboardTables.isEmpty())grid.add(new JLabel("Chưa có dữ liệu bàn từ Server"));else for(String[] table:dashboardTables)grid.add(tableMini(Integer.parseInt(table[0]),table[2]));
         p.add(grid,BorderLayout.CENTER); return p;
     }
 
@@ -220,45 +285,58 @@ public class AdminClient extends JFrame {
     private JPanel topItemsCard(){
         JPanel p=card("MÓN BÁN CHẠY NHẤT"); p.setPreferredSize(new Dimension(0,176));
         JPanel list=new JPanel(new GridLayout(4,1,0,3)); list.setOpaque(false);
-        list.add(line("🥩  Bò bít tết","42 phần     189.000 đ")); list.add(line("🍔  Burger bò phô mai","36 phần     139.000 đ")); list.add(line("🍝  Mì Ý sốt bò","29 phần     129.000 đ")); list.add(line("🍹  Trà đào cam sả","24 ly          49.000 đ"));
+        if(topItems.isEmpty())list.add(new JLabel("Chưa có dữ liệu giao dịch"));else for(String[] item:topItems)list.add(line(item[0],item[1]+" phần     "+money(new java.math.BigDecimal(item[2]))));
         p.add(list,BorderLayout.CENTER); return p;
     }
 
     private JPanel recentOrdersCard(){
         JPanel p=card("ĐƠN HÀNG GẦN ĐÂY"); p.setPreferredSize(new Dimension(0,176));
-        String[][] rows={{"#8101","Bàn 03","Bò bít tết","18:42","Đang phục vụ","189.000 đ"},{"#8100","Bàn 01","Burger bò","18:38","Mới","139.000 đ"},{"#8099","Bàn 04","Mì Ý sốt bò","18:35","Đang chế biến","129.000 đ"},{"#8098","Bàn 06","Trà đào cam sả","18:31","Hoàn tất","49.000 đ"}};
         JPanel list=new JPanel(new GridLayout(0,1,0,3)); list.setOpaque(false);
-        for(String[] row:rows){ JPanel item=new JPanel(new GridLayout(1,6,5,0)); item.setOpaque(false); for(String value:row){JLabel l=new JLabel(value);l.setFont(new Font("Segoe UI",Font.PLAIN,10));l.setForeground(value.equals("Đang phục vụ")?ORANGE:value.equals("Hoàn tất")?EMERALD:MUTED);item.add(l);} list.add(item); }
+        if(recentOrders.isEmpty())list.add(new JLabel("Chưa có dữ liệu đơn hàng"));else for(String[] row:recentOrders){ JPanel item=new JPanel(new GridLayout(1,5,5,0)); item.setOpaque(false); for(String value:row){JLabel l=new JLabel(value);l.setFont(new Font("Segoe UI",Font.PLAIN,10));l.setForeground(value.equals("Đang phục vụ")?ORANGE:value.equals("Hoàn tất")?EMERALD:MUTED);item.add(l);} list.add(item); }
         p.add(list,BorderLayout.CENTER); return p;
     }
 
     private JPanel chartCard(){
         JPanel p=card("DOANH THU 7 NGÀY GẦN NHẤT");
-        p.add(new RevenueChart(),BorderLayout.CENTER);
+        p.add(new RevenueChart(revenuePoints),BorderLayout.CENTER);
         return p;
     }
 
-    private JPanel comingSoonPage(String title){
-        JPanel p=new JPanel(new GridBagLayout());
-        p.setOpaque(false);
-        JPanel c=card(title.toUpperCase());
-        c.setPreferredSize(new Dimension(520,220));
-        c.setLayout(new GridBagLayout());
-        JLabel h=new JLabel("Khu vực "+title.toLowerCase());
-        h.setFont(new Font("Segoe UI",Font.BOLD,22));
-        h.setForeground(TEXT);
-        JLabel d=new JLabel("Mô-đun đang sẵn sàng để cấu hình trong phiên bản tiếp theo.");
-        d.setForeground(MUTED);
-        GridBagConstraints g=new GridBagConstraints();
-        g.gridx=0;
-        g.gridy=0;
-        g.insets=new Insets(8,8,8,8);
-        c.add(h,g);
-        g.gridy=1;
-        c.add(d,g);
-        p.add(c);
-        return p;
+    private JPanel categoriesPage(){
+        adminRequest("CATEGORIES");
+        JPanel p=new JPanel(new BorderLayout(0,14));p.setOpaque(false);JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT,8,0));actions.setOpaque(false);
+        actions.add(action("＋ Thêm danh mục",ORANGE,e->editCategory(null)));actions.add(action("✎ Sửa",NAVY,e->editCategory(categoriesTable.getSelectedRow())));actions.add(action("⌫ Xóa",new Color(190,70,70),e->deleteCategory()));actions.add(action("↻ Làm mới",new Color(90,110,135),e->showPage("Danh mục")));addSearch(actions,categoriesTable);
+        p.add(actions,BorderLayout.NORTH);p.add(tableCard(categoriesTable),BorderLayout.CENTER);return p;
     }
+
+    private void editCategory(Integer row){
+        if(row!=null&&row>=0)row=categoriesTable.convertRowIndexToModel(row);if(row==null||row<0)row=null;JTextField name=new JTextField(row==null?"":String.valueOf(categoriesModel.getValueAt(row,1)));JCheckBox active=new JCheckBox("Đang hoạt động",row==null||"Hoạt động".equals(categoriesModel.getValueAt(row,2)));JPanel f=new JPanel(new GridLayout(0,1,8,8));f.add(name);f.add(active);
+        if(JOptionPane.showConfirmDialog(this,f,row==null?"Thêm danh mục":"Sửa danh mục",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;if(name.getText().isBlank()){msg("Tên danh mục không được trống");return;}adminRequest("CATEGORY_SAVE",Protocol.encode(name.getText().trim()),String.valueOf(active.isSelected()));
+    }
+
+    private void deleteCategory(){int r=categoriesTable.getSelectedRow();if(r<0){msg("Chọn danh mục cần xóa");return;}r=categoriesTable.convertRowIndexToModel(r);if(JOptionPane.showConfirmDialog(this,"Xóa danh mục này?","Xác nhận",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION)adminRequest("CATEGORY_DELETE",String.valueOf(categoriesModel.getValueAt(r,0)));}
+
+    private JPanel tablesPage(){
+        adminRequest("TABLES");JPanel p=new JPanel(new BorderLayout(0,14));p.setOpaque(false);JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT,8,0));actions.setOpaque(false);
+        actions.add(action("＋ Thêm / đặt bàn",ORANGE,e->editTable(null)));actions.add(action("✎ Sửa trạng thái",NAVY,e->editTable(tablesTable.getSelectedRow())));actions.add(action("⌫ Xóa",new Color(190,70,70),e->deleteTable()));actions.add(action("↻ Làm mới",new Color(90,110,135),e->showPage("Bàn ăn")));
+        p.add(actions,BorderLayout.NORTH);p.add(tableCard(tablesTable),BorderLayout.CENTER);return p;
+    }
+
+    private void editTable(Integer row){
+        if(row!=null&&row>=0)row=tablesTable.convertRowIndexToModel(row);JTextField id=new JTextField(row==null?"":String.valueOf(tablesModel.getValueAt(row,0)));JTextField name=new JTextField(row==null?"":String.valueOf(tablesModel.getValueAt(row,1)));JComboBox<String> status=new JComboBox<>(new String[]{"AVAILABLE","OCCUPIED","RESERVED","WAIT_PAYMENT"});if(row!=null)status.setSelectedItem(String.valueOf(tablesModel.getValueAt(row,2)));
+        JPanel f=new JPanel(new GridLayout(0,2,8,8));f.add(new JLabel("Mã bàn"));f.add(id);f.add(new JLabel("Tên bàn"));f.add(name);f.add(new JLabel("Trạng thái"));f.add(status);
+        if(JOptionPane.showConfirmDialog(this,f,row==null?"Thêm bàn":"Cập nhật bàn",JOptionPane.OK_CANCEL_OPTION)!=JOptionPane.OK_OPTION)return;try{int n=Integer.parseInt(id.getText().trim());if(name.getText().isBlank())throw new IllegalArgumentException("Tên bàn không được trống");adminRequest("TABLE_SAVE",String.valueOf(n),Protocol.encode(name.getText().trim()),String.valueOf(status.getSelectedItem()));}catch(Exception e){error(e);}
+    }
+
+    private void deleteTable(){int r=tablesTable.getSelectedRow();if(r<0){msg("Chọn bàn cần xóa");return;}r=tablesTable.convertRowIndexToModel(r);if(JOptionPane.showConfirmDialog(this,"Xóa bàn này?","Xác nhận",JOptionPane.YES_NO_OPTION)==JOptionPane.YES_OPTION)adminRequest("TABLE_DELETE",String.valueOf(tablesModel.getValueAt(r,0)));}
+
+    private JPanel reportsPage(){
+        if(!dashboardLoaded)adminRequest("DASHBOARD");JPanel p=new JPanel(new BorderLayout(0,14));p.setOpaque(false);JPanel cards=new JPanel(new GridLayout(1,3,12,0));cards.setOpaque(false);cards.add(metric("DOANH THU HÔM NAY",money(new java.math.BigDecimal(dashboardData.getOrDefault("REVENUE_TODAY","0"))),growth("REVENUE_TODAY","REVENUE_YESTERDAY"),ORANGE));cards.add(metric("ĐƠN HÔM NAY",dashboardData.getOrDefault("ORDERS_TODAY","0"),growth("ORDERS_TODAY","ORDERS_YESTERDAY"),EMERALD));cards.add(metric("GIÁ TRỊ TRUNG BÌNH",money(new java.math.BigDecimal(dashboardData.getOrDefault("AVG_ORDER","0"))),"Từ giao dịch đã thanh toán",new Color(73,117,181)));p.add(cards,BorderLayout.NORTH);p.add(new RevenueChart(revenuePoints),BorderLayout.CENTER);return p;
+    }
+
+    private JPanel settingsPage(){adminRequest("SETTINGS");JPanel p=new JPanel(new BorderLayout(0,14));p.setOpaque(false);JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT,8,0));actions.setOpaque(false);actions.add(action("＋ Lưu cài đặt",ORANGE,e->editSetting()));actions.add(action("↻ Làm mới",new Color(90,110,135),e->showPage("Cài đặt")));p.add(actions,BorderLayout.NORTH);p.add(tableCard(settingsTable),BorderLayout.CENTER);return p;}
+    private void editSetting(){JTextField key=new JTextField(),value=new JTextField();JPanel f=new JPanel(new GridLayout(0,2,8,8));f.add(new JLabel("Khóa"));f.add(key);f.add(new JLabel("Giá trị"));f.add(value);if(JOptionPane.showConfirmDialog(this,f,"Lưu cài đặt",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION&&!key.getText().isBlank())adminRequest("SETTING_SAVE",Protocol.encode(key.getText().trim()),Protocol.encode(value.getText()));}
+    private JPanel auditPage(){adminRequest("AUDIT");JPanel p=new JPanel(new BorderLayout(0,14));p.setOpaque(false);JPanel actions=new JPanel(new FlowLayout(FlowLayout.LEFT,8,0));actions.setOpaque(false);actions.add(action("↻ Làm mới nhật ký",ORANGE,e->showPage("Nhật ký hoạt động")));p.add(actions,BorderLayout.NORTH);p.add(tableCard(auditTable),BorderLayout.CENTER);return p;}
 
     private JPanel accountsPage()throws Exception{
         loadUsers();
@@ -270,6 +348,7 @@ public class AdminClient extends JFrame {
         actions.add(action("✎ Sửa",NAVY,e->editSelectedUser()));
         actions.add(action("⌫ Xóa",new Color(190,70,70),e->deleteUser()));
         actions.add(action("↻ Làm mới",new Color(90,110,135),e->showPage("Quản lý tài khoản")));
+        addSearch(actions,usersTable);
         p.add(actions,BorderLayout.NORTH);
         p.add(tableCard(usersTable),BorderLayout.CENTER);
         return p;
@@ -286,6 +365,7 @@ public class AdminClient extends JFrame {
         actions.add(action("Bật / Tắt bán",new Color(90,110,135),e->toggleFood()));
         actions.add(action("⌫ Xóa món",new Color(190,70,70),e->deleteFood()));
         actions.add(action("↻ Làm mới",new Color(90,110,135),e->showPage("Quản lý thực đơn")));
+        addSearch(actions,foodsTable);
         p.add(actions,BorderLayout.NORTH);
         p.add(tableCard(foodsTable),BorderLayout.CENTER);
         JLabel note=new JLabel("Lưu ý: thay đổi thực đơn được áp dụng vào dữ liệu đặt món; khởi động lại các cửa sổ client để tải danh mục mới.");
@@ -303,11 +383,7 @@ public class AdminClient extends JFrame {
         top.setOpaque(false);
         top.add(action("↻ Làm mới trạng thái",ORANGE,e->showPage("Giám sát hệ thống")));
         top.add(action("Kiểm tra Database",NAVY,e->{
-            try(Connection c=DatabaseConnection.getConnection()){
-                JOptionPane.showMessageDialog(this,"Kết nối thành công: "+c.getCatalog());
-            }catch(Exception ex){
-                JOptionPane.showMessageDialog(this,ex.getMessage());
-            }
+            adminRequest("DB_CHECK");
         }));
         p.add(top,BorderLayout.NORTH);
         p.add(tableCard(sessionsTable),BorderLayout.CENTER);
@@ -371,6 +447,10 @@ public class AdminClient extends JFrame {
         return p;
     }
 
+    private void addSearch(JPanel actions,JTable table){
+        JTextField search=new JTextField(14);search.setToolTipText("Tìm kiếm");TableRowSorter<DefaultTableModel> sorter=new TableRowSorter<>((DefaultTableModel)table.getModel());table.setRowSorter(sorter);search.getDocument().addDocumentListener(new DocumentListener(){private void filter(){String q=search.getText().trim();sorter.setRowFilter(q.isEmpty()?null:RowFilter.regexFilter("(?i)"+Pattern.quote(q)));}public void insertUpdate(DocumentEvent e){filter();}public void removeUpdate(DocumentEvent e){filter();}public void changedUpdate(DocumentEvent e){filter();}});actions.add(new JLabel("Tìm:"));actions.add(search);
+    }
+
     private JButton action(String t,Color c,java.awt.event.ActionListener l){
         JButton b=new JButton(t);
         b.setBackground(c);
@@ -382,38 +462,11 @@ public class AdminClient extends JFrame {
         return b;
     }
 
-    private void loadUsers()throws SQLException{
-        usersModel.setRowCount(0);
-        try(Connection c=DatabaseConnection.getConnection();
-            Statement s=c.createStatement();
-            ResultSet r=s.executeQuery("SELECT user_id,username,COALESCE(full_name,''),role,IF(active=1,'Hoạt động','Đã khóa') FROM app_users ORDER BY user_id")){
-            while(r.next()){
-                usersModel.addRow(new Object[]{r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5)});
-            }
-        }
-    }
+    private void loadUsers(){adminRequest("USERS");}
 
-    private void loadFoods()throws SQLException{
-        foodsModel.setRowCount(0);
-        try(Connection c=DatabaseConnection.getConnection();
-            Statement s=c.createStatement();
-            ResultSet r=s.executeQuery("SELECT food_id,food_name,category,price,IF(available=1,'Đang bán','Tạm ngưng') FROM foods ORDER BY food_id")){
-            while(r.next()){
-                foodsModel.addRow(new Object[]{r.getInt(1),r.getString(2),r.getString(3),money(r.getBigDecimal(4)),r.getString(5)});
-            }
-        }
-    }
+    private void loadFoods(){adminRequest("FOODS");}
 
-    private void loadSessions()throws SQLException{
-        sessionsModel.setRowCount(0);
-        try(Connection c=DatabaseConnection.getConnection();
-            Statement s=c.createStatement();
-            ResultSet r=s.executeQuery("SELECT username,role,COALESCE(ip,''),COALESCE(hostname,''),FROM_UNIXTIME(login_time/1000,'%d/%m/%Y %H:%i:%s'),status FROM client_sessions ORDER BY login_time DESC")){
-            while(r.next()){
-                sessionsModel.addRow(new Object[]{r.getString(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),r.getString(6)});
-            }
-        }
-    }
+    private void loadSessions(){adminRequest("SESSIONS");}
 
     // ==================== SỬA FORM TÀI KHOẢN ====================
     private void editUser(Integer row){
@@ -425,18 +478,10 @@ public class AdminClient extends JFrame {
             JCheckBox active=new JCheckBox("Được phép đăng nhập",true);
 
             if(row!=null){
-                long id=((Number)usersModel.getValueAt(row,0)).longValue();
-                try(Connection c=DatabaseConnection.getConnection();
-                    PreparedStatement q=c.prepareStatement("SELECT username,full_name,role,active FROM app_users WHERE user_id=?")){
-                    q.setLong(1,id);
-                    try(ResultSet rs=q.executeQuery()){
-                        rs.next();
-                        u.setText(rs.getString(1));
-                        n.setText(rs.getString(2));
-                        r.setSelectedItem(rs.getString(3));
-                        active.setSelected(rs.getBoolean(4));
-                    }
-                }
+                u.setText(String.valueOf(usersModel.getValueAt(row,1)));
+                n.setText(String.valueOf(usersModel.getValueAt(row,2)));
+                r.setSelectedItem(String.valueOf(usersModel.getValueAt(row,3)));
+                active.setSelected("Hoạt động".equals(usersModel.getValueAt(row,4)));
                 u.setEditable(false);
             }
 
@@ -454,37 +499,8 @@ public class AdminClient extends JFrame {
 
             String pwd=new String(pw.getPassword());
 
-            try(Connection c=DatabaseConnection.getConnection()){
-                if(row==null){
-                    if(pwd.isBlank()) throw new IllegalArgumentException("Cần nhập mật khẩu");
-                    try(PreparedStatement q=c.prepareStatement("INSERT INTO app_users(username,password_hash,role,full_name,active) VALUES(?,?,?,?,?)")){
-                        q.setString(1,u.getText().trim());
-                        q.setString(2,LoginApp.hash(pwd.toCharArray()));
-                        q.setString(3,(String)r.getSelectedItem());
-                        q.setString(4,n.getText());
-                        q.setBoolean(5,active.isSelected());
-                        q.executeUpdate();
-                    }
-                }else{
-                    long id=((Number)usersModel.getValueAt(row,0)).longValue();
-                    String sql=pwd.isBlank()
-                        ? "UPDATE app_users SET full_name=?, role=?, active=? WHERE user_id=?"
-                        : "UPDATE app_users SET full_name=?, role=?, active=?, password_hash=? WHERE user_id=?";
-                    try(PreparedStatement q=c.prepareStatement(sql)){
-                        q.setString(1,n.getText());
-                        q.setString(2,(String)r.getSelectedItem());
-                        q.setBoolean(3,active.isSelected());
-                        if(pwd.isBlank()){
-                            q.setLong(4,id);
-                        }else{
-                            q.setString(4,LoginApp.hash(pwd.toCharArray()));
-                            q.setLong(5,id);
-                        }
-                        q.executeUpdate();
-                    }
-                }
-            }
-            loadUsers();
+            String id=row==null?"0":String.valueOf(usersModel.getValueAt(row,0));
+            adminRequest("USER_SAVE",id,Protocol.encode(u.getText().trim()),Protocol.encode(n.getText()),String.valueOf(r.getSelectedItem()),String.valueOf(active.isSelected()),pwd);
         }catch(Exception ex){
             error(ex);
         }
@@ -503,14 +519,7 @@ public class AdminClient extends JFrame {
         String u=String.valueOf(usersModel.getValueAt(row,1));
         if(u.equals(admin)){ msg("Không thể xóa tài khoản đang đăng nhập"); return; }
         if(JOptionPane.showConfirmDialog(this,"Xóa tài khoản "+u+"?","Xác nhận",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return;
-        try(Connection c=DatabaseConnection.getConnection();
-            PreparedStatement q=c.prepareStatement("DELETE FROM app_users WHERE user_id=?")){
-            q.setLong(1,((Number)usersModel.getValueAt(row,0)).longValue());
-            q.executeUpdate();
-            loadUsers();
-        }catch(Exception ex){
-            error(ex);
-        }
+        adminRequest("USER_DELETE",String.valueOf(usersModel.getValueAt(row,0)));
     }
 
     // ==================== SỬA FORM MÓN ĂN ====================
@@ -523,19 +532,11 @@ public class AdminClient extends JFrame {
             JCheckBox available=new JCheckBox("Đang bán",true);
 
             if(row!=null){
-                int fid=((Number)foodsModel.getValueAt(row,0)).intValue();
-                try(Connection c=DatabaseConnection.getConnection();
-                    PreparedStatement q=c.prepareStatement("SELECT food_id,food_name,category,price,available FROM foods WHERE food_id=?")){
-                    q.setInt(1,fid);
-                    try(ResultSet rs=q.executeQuery()){
-                        rs.next();
-                        id.setText(rs.getString(1));
-                        name.setText(rs.getString(2));
-                        category.setText(rs.getString(3));
-                        price.setText(rs.getString(4));
-                        available.setSelected(rs.getBoolean(5));
-                    }
-                }
+                id.setText(String.valueOf(foodsModel.getValueAt(row,0)));
+                name.setText(String.valueOf(foodsModel.getValueAt(row,1)));
+                category.setText(String.valueOf(foodsModel.getValueAt(row,2)));
+                price.setText(String.valueOf(foodsModel.getValueAt(row,3)).replace(" đ","").replace(".",""));
+                available.setSelected("Đang bán".equals(foodsModel.getValueAt(row,4)));
                 id.setEditable(false);
             }
 
@@ -554,29 +555,7 @@ public class AdminClient extends JFrame {
             if(fid<1 || name.getText().isBlank() || cost<=0)
                 throw new IllegalArgumentException("Thông tin món không hợp lệ");
 
-            boolean isInsert=(row==null);
-            String sql=isInsert
-                ? "INSERT INTO foods(food_id,food_name,category,price,available) VALUES(?,?,?,?,?)"
-                : "UPDATE foods SET food_name=?, category=?, price=?, available=? WHERE food_id=?";
-
-            try(Connection c=DatabaseConnection.getConnection();
-                PreparedStatement q=c.prepareStatement(sql)){
-                if(isInsert){
-                    q.setInt(1,fid);
-                    q.setString(2,name.getText().trim());
-                    q.setString(3,category.getText().trim());
-                    q.setDouble(4,cost);
-                    q.setBoolean(5,available.isSelected());
-                }else{
-                    q.setString(1,name.getText().trim());
-                    q.setString(2,category.getText().trim());
-                    q.setDouble(3,cost);
-                    q.setBoolean(4,available.isSelected());
-                    q.setInt(5,fid);
-                }
-                q.executeUpdate();
-            }
-            loadFoods();
+            adminRequest("FOOD_SAVE",row==null?"0":String.valueOf(fid),Protocol.encode(name.getText().trim()),Protocol.encode(category.getText().trim()),String.valueOf(cost),String.valueOf(available.isSelected()));
         }catch(Exception ex){
             error(ex);
         }
@@ -593,14 +572,7 @@ public class AdminClient extends JFrame {
         if(r<0){ msg("Chọn món cần thay đổi"); return; }
         r=foodsTable.convertRowIndexToModel(r);
         int id=((Number)foodsModel.getValueAt(r,0)).intValue();
-        try(Connection c=DatabaseConnection.getConnection();
-            PreparedStatement q=c.prepareStatement("UPDATE foods SET available=1-available WHERE food_id=?")){
-            q.setInt(1,id);
-            q.executeUpdate();
-            loadFoods();
-        }catch(Exception ex){
-            error(ex);
-        }
+        adminRequest("FOOD_TOGGLE",String.valueOf(id));
     }
 
     private void deleteFood(){
@@ -609,40 +581,7 @@ public class AdminClient extends JFrame {
         r=foodsTable.convertRowIndexToModel(r);
         int id=((Number)foodsModel.getValueAt(r,0)).intValue();
         if(JOptionPane.showConfirmDialog(this,"Xóa món này? Nếu món đã có trong đơn hàng, database sẽ từ chối để bảo toàn lịch sử.","Xác nhận",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION) return;
-        try(Connection c=DatabaseConnection.getConnection();
-            PreparedStatement q=c.prepareStatement("DELETE FROM foods WHERE food_id=?")){
-            q.setInt(1,id);
-            q.executeUpdate();
-            loadFoods();
-        }catch(Exception ex){
-            error(ex);
-        }
-    }
-
-    private int count(String sql)throws SQLException{
-        try(Connection c=DatabaseConnection.getConnection();
-            Statement s=c.createStatement();
-            ResultSet r=s.executeQuery(sql)){
-            r.next();
-            return r.getInt(1);
-        }
-    }
-
-    private int countSafe(String sql){
-        try{ return count(sql); }catch(Exception e){ return 0; }
-    }
-
-    private String moneyValue(String sql){
-        try{
-            try(Connection c=DatabaseConnection.getConnection();
-                Statement s=c.createStatement();
-                ResultSet r=s.executeQuery(sql)){
-                r.next();
-                return money(r.getBigDecimal(1));
-            }
-        }catch(Exception e){
-            return "0 đ";
-        }
+        adminRequest("FOOD_DELETE",String.valueOf(id));
     }
 
     private String money(java.math.BigDecimal v){
@@ -688,9 +627,9 @@ public class AdminClient extends JFrame {
     }
 
     private static final class RevenueChart extends JPanel {
-        private final int[] values={38,52,46,68,58,82,74};
-        private final String[] days={"T2","T3","T4","T5","T6","T7","CN"};
-        private RevenueChart(){
+        private final List<String[]> points;
+        private RevenueChart(List<String[]> points){
+            this.points=points;
             setOpaque(false);
             setPreferredSize(new Dimension(0,190));
         }
@@ -704,16 +643,21 @@ public class AdminClient extends JFrame {
                 int y=top+i*h/3;
                 g.drawLine(left,y,left+w,y);
             }
-            int gap=w/values.length;
-            for(int i=0;i<values.length;i++){
-                int barH=values[i]*h/100;
+            if(points.isEmpty()){
+                g.setColor(MUTED);g.setFont(new Font("Segoe UI",Font.PLAIN,12));g.drawString("Chưa có dữ liệu doanh thu",left,top+h/2);g.dispose();return;
+            }
+            int count=points.size(), gap=Math.max(1,w/count);
+            double max=1;for(String[] point:points)try{max=Math.max(max,Double.parseDouble(point[1]));}catch(Exception ignored){}
+            for(int i=0;i<count;i++){
+                int value=safeNumber(points.get(i)[1]);
+                int barH=(int)(value*h/max);
                 int x=left+i*gap+8;
                 int y=top+h-barH;
-                g.setColor(i==5?ORANGE:EMERALD_SOFT);
+                g.setColor(i==count-1?ORANGE:EMERALD_SOFT);
                 g.fillRoundRect(x,y,Math.max(18,gap-17),barH,9,9);
                 g.setColor(MUTED);
                 g.setFont(new Font("Segoe UI",Font.PLAIN,10));
-                g.drawString(days[i],x+5,top+h+20);
+                g.drawString(points.get(i)[0],x+5,top+h+20);
             }
             g.setColor(MUTED);
             g.setFont(new Font("Segoe UI",Font.PLAIN,10));
@@ -722,6 +666,7 @@ public class AdminClient extends JFrame {
             g.drawString("0",14,top+h+3);
             g.dispose();
         }
+        private static int safeNumber(String value){try{return (int)Double.parseDouble(value);}catch(Exception e){return 0;}}
     }
 
     /** Chế độ xem thử giao diện: mở thẳng Dashboard, không yêu cầu đăng nhập. */
