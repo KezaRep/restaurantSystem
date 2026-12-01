@@ -1,198 +1,143 @@
 package client;
 
-import model.*;
 import model.Menu;
-import ui.*;
+import model.Message;
+import model.Protocol;
+
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import java.awt.*;
-import java.text.SimpleDateFormat;
-import java.util.*;
+import java.time.Duration;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
-public class KitchenClient extends BaseFrame {
+/** Màn hình KDS riêng cho bếp, tối ưu để quan sát từ xa. */
+public class KitchenClient extends JFrame {
+    private static final Color BG = new Color(12, 18, 27), PANEL = new Color(23, 32, 45), CARD = new Color(39, 51, 68), CARD_HOT = new Color(65, 43, 43);
+    private static final Color TEXT = new Color(245, 248, 252), MUTED = new Color(164, 177, 193), BORDER = new Color(70, 84, 103);
+    private static final Color AMBER = new Color(255, 178, 0), BLUE = new Color(43, 117, 255), GREEN = new Color(20, 190, 103), RED = new Color(255, 72, 82);
 
-    // ═══════════════════════════════════════════
-    //  STATE
-    // ═══════════════════════════════════════════
-    private final JPanel grid = Theme.panel(new GridLayout(0, 3, 16, 16));
-    private final JLabel stats = Theme.label("0 đơn đang xử lý", 13, false, Theme.MUTED);
-    private String currentCategory = "Màn hình bếp";
+    private final Map<Long, Protocol.Order> orders = new LinkedHashMap<>();
+    private final JPanel waitingColumn = columnBody(), cookingColumn = columnBody(), readyColumn = columnBody();
+    private final JLabel waitingCount = badge("0", RED), cookingCount = badge("0", AMBER), readyCount = badge("0", GREEN);
+    private final JLabel connection = text("Chế độ xem thử · chưa kết nối", 12, false, MUTED), clock = text("--:--", 18, true, TEXT), totalLabel = text("0 đơn", 13, true, TEXT);
+    private final String username;
+    private NetworkClient net;
+    private Timer refreshTimer;
 
-    // ═══════════════════════════════════════════
-    //  KHỞI TẠO
-    // ═══════════════════════════════════════════
     public KitchenClient() {
-        super("Kitchen", "KITCHEN");
-        render();
+        super("RestaurantSystem · Màn hình bếp");
+        username = System.getProperty("restaurant.username", "");
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setSize(1500, 920); setMinimumSize(new Dimension(1120, 700)); setLocationRelativeTo(null);
+        buildWindow();
+        if (username.isBlank()) seedPreview();
+        initNetwork();
+        refreshTimer = new Timer(1000, e -> { clock.setText(LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm"))); renderBoard(); });
+        refreshTimer.start();
     }
 
-    @Override
-    protected void navigateTo(String item) {
-        currentCategory = item;
-        render();
+    private void buildWindow() {
+        JPanel root = new JPanel(new BorderLayout()); root.setBackground(BG); root.add(buildHeader(), BorderLayout.NORTH);
+        JPanel board = new JPanel(new GridLayout(1, 3, 14, 0)); board.setBackground(BG); board.setBorder(new EmptyBorder(16, 18, 18, 18));
+        board.add(column("CHỜ CHẾ BIẾN", "Đơn mới gửi xuống bếp", waitingCount, RED, waitingColumn));
+        board.add(column("ĐANG CHẾ BIẾN", "Món đang được thực hiện", cookingCount, AMBER, cookingColumn));
+        board.add(column("HOÀN THÀNH", "Sẵn sàng phục vụ", readyCount, GREEN, readyColumn));
+        root.add(board, BorderLayout.CENTER); setContentPane(root);
     }
 
-    // ═══════════════════════════════════════════
-    //  METADATA
-    // ═══════════════════════════════════════════
-    @Override
-    protected String[] sideItems() {
-        return new String[]{"Màn hình bếp", "Đơn mới", "Đang chế biến", "Sẵn sàng"};
-    }
-
-    @Override
-    protected String subtitle() {
-        return "Quản lý phiếu bếp";
-    }
-
-    @Override
-    protected String role() { return "KITCHEN"; }
-
-    // ═══════════════════════════════════════════
-    //  NHẬN MESSAGE
-    // ═══════════════════════════════════════════
-    @Override
-    protected void onMessage(Message m) {
-        if (m.getType() == Message.Type.NEW_ORDER_NOTIFY) {
-            Toolkit.getDefaultToolkit().beep();
-        }
-        if (m.getType() == Message.Type.SNAPSHOT
-                || m.getType() == Message.Type.NEW_ORDER_NOTIFY
-                || m.getType() == Message.Type.UPDATE_COOK_STATUS) {
-            SwingUtilities.invokeLater(this::render);
-        }
-    }
-
-    // ═══════════════════════════════════════════
-    //  RENDER
-    // ═══════════════════════════════════════════
-    @Override
-    protected void render() {
-        content.removeAll();
-        content.add(buildHeader(), BorderLayout.NORTH);
-
-        grid.removeAll();
-
-        java.util.List<Protocol.Order> sorted = new ArrayList<>(orders.values());
-
-        switch (currentCategory) {
-            case "Đơn mới"       -> sorted.removeIf(o -> !o.status().equals("NEW"));
-            case "Đang chế biến" -> sorted.removeIf(o -> !o.status().equals("COOKING"));
-            case "Sẵn sàng"      -> sorted.removeIf(o -> !o.status().equals("READY"));
-            default -> { /* Màn hình bếp: hiện tất cả */ }
-        }
-
-        sorted.sort(
-                Comparator.comparingInt((Protocol.Order o) ->
-                        o.status().equals("NEW") ? 0
-                                : o.status().equals("COOKING") ? 1 : 2)
-                        .thenComparingLong(Protocol.Order::created));
-
-        for (Protocol.Order o : sorted) grid.add(orderCard(o));
-
-        if (sorted.isEmpty()) {
-            grid.add(Theme.label("Không có đơn nào ở mục này.", 17, false, Theme.MUTED));
-        }
-
-        JPanel wrap = Theme.panel(new BorderLayout());
-        wrap.add(grid, BorderLayout.NORTH);
-        content.add(scroll(wrap), BorderLayout.CENTER);
-
-        content.revalidate();
-        content.repaint();
-    }
-
-    // ─── Header ───
     private JPanel buildHeader() {
-        JPanel top = Theme.panel(new BorderLayout());
-
-        JPanel t = Theme.panel(new GridLayout(2, 1, 0, 6));
-        t.add(Theme.label("BẾP ĐANG HOẠT ĐỘNG", 12, true, Theme.ORANGE));
-        t.add(Theme.label("Đơn hàng cần xử lý", 23, true, Theme.NAVY));
-        top.add(t, BorderLayout.WEST);
-
-        long pending = orders.values().stream()
-                .filter(o -> !o.status().equals("READY"))
-                .count();
-        stats.setText(pending + " đơn đang xử lý  •  " + orders.size() + " tổng đơn");
-        top.add(stats, BorderLayout.EAST);
-
-        return top;
+        JPanel header = new JPanel(new BorderLayout(22, 0)); header.setBackground(PANEL); header.setBorder(new EmptyBorder(18, 22, 18, 22));
+        JPanel identity = new JPanel(new BorderLayout(14, 0)); identity.setOpaque(false);
+        JLabel mark = text("K", 25, true, BG); mark.setHorizontalAlignment(SwingConstants.CENTER); mark.setOpaque(true); mark.setBackground(AMBER); mark.setBorder(new EmptyBorder(10, 15, 10, 15)); identity.add(mark, BorderLayout.WEST);
+        JPanel titles = new JPanel(new GridLayout(2, 1, 0, 2)); titles.setOpaque(false); titles.add(text("MÀN HÌNH BẾP", 22, true, TEXT)); titles.add(text("Theo dõi và xử lý đơn hàng theo thời gian thực", 12, false, MUTED)); identity.add(titles, BorderLayout.CENTER); header.add(identity, BorderLayout.WEST);
+        JPanel status = new JPanel(new FlowLayout(FlowLayout.RIGHT, 16, 0)); status.setOpaque(false); status.add(text("ĐANG XỬ LÝ", 11, true, MUTED)); status.add(totalLabel); status.add(connection); status.add(clock);
+        JButton refresh = headerButton("↻ Làm mới", PANEL); refresh.addActionListener(e -> { send(new Message(Message.Type.REQUEST_SNAPSHOT, "KITCHEN", 0, "")); renderBoard(); }); status.add(refresh); header.add(status, BorderLayout.EAST); return header;
     }
 
-    // ═══════════════════════════════════════════
-    //  CARD ĐƠN
-    // ═══════════════════════════════════════════
-    private JPanel orderCard(Protocol.Order o) {
-        Menu.Dish d = Menu.get(o.dish());
-        JPanel p = Theme.card(new BorderLayout(0, 10));
-        p.add(buildCardHeader(o), BorderLayout.NORTH);
-        p.add(buildCardBody(o, d), BorderLayout.CENTER);
-        p.add(buildCardAction(o), BorderLayout.SOUTH);
-        return p;
+    private JPanel column(String title, String subtitle, JLabel count, Color accent, JPanel body) {
+        JPanel panel = new JPanel(new BorderLayout(0, 12)); panel.setBackground(PANEL); panel.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER, 1, true), new EmptyBorder(14, 14, 14, 14)));
+        JPanel heading = new JPanel(new BorderLayout(10, 3)); heading.setOpaque(false); JPanel labels = new JPanel(new GridLayout(2, 1, 0, 3)); labels.setOpaque(false); labels.add(text("●  " + title, 17, true, accent)); labels.add(text(subtitle, 11, false, MUTED)); heading.add(labels, BorderLayout.WEST); heading.add(count, BorderLayout.EAST); panel.add(heading, BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(body); scroll.setBorder(BorderFactory.createEmptyBorder()); scroll.setOpaque(false); scroll.getViewport().setOpaque(false); scroll.getVerticalScrollBar().setUnitIncrement(18); panel.add(scroll, BorderLayout.CENTER); return panel;
     }
 
-    private JPanel buildCardHeader(Protocol.Order o) {
-        JPanel h = Theme.panel(new BorderLayout());
-        h.add(Theme.label(String.format("BÀN %02d", o.table()), 20, true, Theme.NAVY),
-                BorderLayout.WEST);
+    private JPanel columnBody() { JPanel p = new JPanel(); p.setOpaque(false); p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS)); return p; }
 
-        String state = switch (o.status()) {
-            case "NEW"     -> "ĐƠN MỚI";
-            case "COOKING" -> "ĐANG NẤU";
-            default        -> "HOÀN THÀNH";
-        };
-        h.add(Theme.label(state, 11, true,
-                        o.status().equals("READY") ? Theme.GREEN : Theme.ORANGE),
-                BorderLayout.EAST);
-        return h;
+    private void renderBoard() {
+        List<Ticket> waiting = tickets("NEW"), cooking = tickets("COOKING"), ready = tickets("READY");
+        fill(waitingColumn, waiting, "Chưa có đơn chờ chế biến"); fill(cookingColumn, cooking, "Chưa có đơn đang chế biến"); fill(readyColumn, ready, "Chưa có món hoàn thành");
+        waitingCount.setText(String.valueOf(waiting.size())); cookingCount.setText(String.valueOf(cooking.size())); readyCount.setText(String.valueOf(ready.size())); totalLabel.setText((waiting.size() + cooking.size()) + " đơn"); revalidate(); repaint();
     }
 
-    private JPanel buildCardBody(Protocol.Order o, Menu.Dish d) {
-        JPanel center = Theme.panel(new BorderLayout(0, 8));
-        center.add(new FoodArt(d == null ? "RICE" : d.icon()), BorderLayout.NORTH);
+    private List<Ticket> tickets(String status) {
+        Map<String, Ticket> grouped = new LinkedHashMap<>();
+        for (Protocol.Order order : orders.values()) if (status.equalsIgnoreCase(order.status())) grouped.computeIfAbsent(order.table() + "|" + order.status(), k -> new Ticket(order.table(), order.status(), order.created())).items.add(order);
+        List<Ticket> result = new ArrayList<>(grouped.values()); result.sort(Comparator.comparingLong(Ticket::created)); return result;
+    }
 
-        JPanel labels = Theme.panel(new GridLayout(0, 1, 0, 7));
-        labels.add(Theme.label(d == null ? o.dish() : d.name(), 17, true, Theme.NAVY));
-        labels.add(Theme.label("Số lượng: " + o.qty() + "   •   #" + o.id(),
-                12, false, Theme.MUTED));
-        labels.add(Theme.label("Người gửi: " + (o.sender().isBlank() ? "Không rõ" : o.sender()), 12, true, Theme.NAVY));
-        labels.add(Theme.label("Lúc: " + new SimpleDateFormat("HH:mm:ss")
-                .format(new Date(o.created())), 12, false, Theme.MUTED));
+    private void fill(JPanel body, List<Ticket> tickets, String emptyText) {
+        body.removeAll();
+        if (tickets.isEmpty()) { JLabel empty = text(emptyText, 15, false, MUTED); empty.setBorder(new EmptyBorder(28, 12, 28, 12)); body.add(empty); }
+        else for (Ticket ticket : tickets) { body.add(ticketCard(ticket)); body.add(Box.createVerticalStrut(12)); }
+        body.revalidate(); body.repaint();
+    }
 
-        if (!o.note().isBlank()) {
-            labels.add(Theme.label("Ghi chú: " + o.note(), 12, false, Theme.ORANGE));
+    private JPanel ticketCard(Ticket ticket) {
+        long elapsed = Math.max(0, Duration.ofMillis(System.currentTimeMillis() - ticket.created()).toMinutes()); boolean late = elapsed >= 15;
+        JPanel card = new JPanel(new BorderLayout(0, 12)); card.setOpaque(true); card.setBackground(late ? CARD_HOT : CARD); card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(late ? RED : BORDER, late ? 2 : 1, true), new EmptyBorder(15, 15, 15, 15))); card.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JPanel head = new JPanel(new BorderLayout()); head.setOpaque(false); head.add(text("BÀN " + String.format("%02d", ticket.table()), 23, true, TEXT), BorderLayout.WEST); head.add(text((late ? "⚠ " : "") + elapsed + " phút", 15, true, late ? RED : AMBER), BorderLayout.EAST); card.add(head, BorderLayout.NORTH);
+        JPanel items = new JPanel(); items.setOpaque(false); items.setLayout(new BoxLayout(items, BoxLayout.Y_AXIS));
+        for (Protocol.Order order : ticket.items) {
+            Menu.Dish dish = Menu.get(order.dish()); String name = dish == null ? order.dish() : dish.name();
+            JPanel row = new JPanel(new BorderLayout(10, 0)); row.setOpaque(false); row.setBorder(new EmptyBorder(4, 0, 4, 0)); row.add(text(order.qty() + "×", 18, true, AMBER), BorderLayout.WEST);
+            JPanel detail = new JPanel(new GridLayout(order.note().isBlank() ? 1 : 2, 1, 0, 2)); detail.setOpaque(false); detail.add(text(name, 16, true, TEXT)); if (!order.note().isBlank()) detail.add(text("Ghi chú: " + order.note(), 12, false, AMBER)); row.add(detail, BorderLayout.CENTER); items.add(row);
         }
-
-        center.add(labels, BorderLayout.CENTER);
-        return center;
+        card.add(items, BorderLayout.CENTER);
+        JPanel footer = new JPanel(new BorderLayout(8, 0)); footer.setOpaque(false); footer.add(text("Mã đơn #" + ticket.items.get(ticket.items.size() - 1).id(), 11, false, MUTED), BorderLayout.WEST);
+        JButton action = headerButton(actionText(ticket.status()), actionColor(ticket.status())); action.setForeground(Color.WHITE); action.addActionListener(e -> advance(ticket)); footer.add(action, BorderLayout.EAST); card.add(footer, BorderLayout.SOUTH); return card;
     }
 
-    private JButton buildCardAction(Protocol.Order o) {
-        if (o.status().equals("READY")) {
-            JButton action = Theme.button("Đã hoàn thành", Theme.MUTED);
-            action.setEnabled(false);
-            return action;
-        }
+    private String actionText(String status) { return "NEW".equals(status) ? "▶  Bắt đầu chế biến" : "COOKING".equals(status) ? "✓  Báo hoàn thành" : "Đã báo phục vụ"; }
+    private Color actionColor(String status) { return "NEW".equals(status) ? AMBER : "COOKING".equals(status) ? GREEN : BLUE; }
 
-        boolean isNew = o.status().equals("NEW");
-        String next = isNew ? "COOKING" : "READY";
-
-        JButton action = Theme.button(
-                isNew ? "Bắt đầu chế biến" : "Hoàn thành & báo phục vụ",
-                isNew ? Theme.ORANGE : Theme.GREEN);
-
-        action.addActionListener(e ->
-                send(Message.Type.UPDATE_COOK_STATUS, o.table(), o.id() + "\t" + next));
-
-        return action;
+    private void advance(Ticket ticket) {
+        if ("READY".equals(ticket.status())) return; String next = "NEW".equals(ticket.status()) ? "COOKING" : "READY";
+        for (Protocol.Order order : ticket.items) { send(new Message(Message.Type.UPDATE_COOK_STATUS, "KITCHEN", ticket.table, order.id() + "\t" + next)); orders.put(order.id(), new Protocol.Order(order.id(), order.table(), order.dish(), order.qty(), next, order.created(), order.note(), order.sender())); }
+        renderBoard();
     }
 
-    
-    // ═══════════════════════════════════════════
-    //  ENTRY
-    // ═══════════════════════════════════════════
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new KitchenClient().setVisible(true));
+    private void initNetwork() {
+        net = new NetworkClient("KITCHEN", message -> SwingUtilities.invokeLater(() -> receive(message)), state -> SwingUtilities.invokeLater(() -> { connection.setText(state); connection.setForeground(state.startsWith("Đã") ? GREEN : RED); }));
+        net.setUsername(username.isBlank() ? "kitchen-preview" : username);
+        if (!username.isBlank()) try { net.connect(System.getProperty("restaurant.host", "localhost"), Integer.parseInt(System.getProperty("restaurant.port", "1099"))); } catch (NumberFormatException e) { connection.setText("Cổng kết nối không hợp lệ"); }
     }
+
+    private void receive(Message message) {
+        if (message.getType() == Message.Type.NEW_ORDER_NOTIFY) { playAlert(); parseOrder(message.getContent()); renderBoard(); }
+        else if (message.getType() == Message.Type.SNAPSHOT) { orders.clear(); for (String line : message.getContent().split("\\n")) parseOrder(line); renderBoard(); }
+        else if (message.getType() == Message.Type.UPDATE_COOK_STATUS) renderBoard();
+    }
+
+    private void parseOrder(String line) { if (line == null || line.isBlank()) return; try { Protocol.Order order = Protocol.parse(line); if (!"PAID".equalsIgnoreCase(order.status())) orders.put(order.id(), order); } catch (RuntimeException ignored) { } }
+
+    private void playAlert() {
+        Toolkit.getDefaultToolkit().beep(); Timer alert = new Timer(180, null); alert.addActionListener(new java.awt.event.ActionListener() { int count = 0; public void actionPerformed(java.awt.event.ActionEvent e) { Toolkit.getDefaultToolkit().beep(); if (++count >= 2) ((Timer) e.getSource()).stop(); } }); alert.start();
+    }
+
+    private void seedPreview() {
+        long now = System.currentTimeMillis(); addPreview(1, "M01", 2, "Ít chín", now - 4 * 60_000); addPreview(1, "B01", 1, "", now - 4 * 60_000); addPreview(6, "M02", 1, "Không hành", now - 18 * 60_000); addPreview(8, "M04", 1, "", now - 7 * 60_000); addPreview(8, "B04", 2, "", now - 7 * 60_000); addPreview(3, "D01", 2, "", now - 24 * 60_000);
+    }
+
+    private void addPreview(int table, String dish, int qty, String note, long created) { long id = 80000L + orders.size() + 1; String status = table == 1 ? "NEW" : table == 6 ? "COOKING" : "READY"; orders.put(id, new Protocol.Order(id, table, dish, qty, status, created, note, "Bàn phục vụ")); }
+    private void send(Message message) { if (net != null) net.send(message); }
+    private JButton headerButton(String value, Color background) { JButton b = new JButton(value); b.setFont(new Font("Segoe UI", Font.BOLD, 12)); b.setForeground(TEXT); b.setBackground(background); b.setFocusPainted(false); b.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER, 1, true), new EmptyBorder(9, 12, 9, 12))); b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)); return b; }
+    private JLabel badge(String value, Color color) { JLabel l = text(value, 15, true, Color.WHITE); l.setHorizontalAlignment(SwingConstants.CENTER); l.setOpaque(true); l.setBackground(color.darker()); l.setBorder(new EmptyBorder(7, 11, 7, 11)); return l; }
+    private static JLabel text(String value, int size, boolean bold, Color color) { JLabel l = new JLabel(value); l.setFont(new Font("Segoe UI", bold ? Font.BOLD : Font.PLAIN, size)); l.setForeground(color); return l; }
+    private record Ticket(int table, String status, long created, List<Protocol.Order> items) { Ticket(int table, String status, long created) { this(table, status, created, new ArrayList<>()); } }
+    public static void main(String[] args) { SwingUtilities.invokeLater(() -> new KitchenClient().setVisible(true)); }
 }

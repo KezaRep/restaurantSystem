@@ -1,304 +1,65 @@
 package client;
 
-import model.*;
 import model.Menu;
-import ui.*;
+import model.Message;
+import model.Protocol;
+import ui.FoodArt;
+
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.table.DefaultTableModel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
-public class StaffClient extends BaseFrame {
+/** POS riêng cho nhân viên phục vụ, không dùng bố cục của bếp/thu ngân. */
+public class StaffClient extends JFrame {
+    private static final Color BG=new Color(246,250,248), GREEN=new Color(20,142,78), DARK=new Color(10,91,57), SOFT=new Color(218,244,227), ORANGE=new Color(241,139,61), TEXT=new Color(30,48,40), MUTED=new Color(119,137,128), BORDER=new Color(222,235,226), WHITE=Color.WHITE;
+    private final Map<Long,Protocol.Order> orders=new LinkedHashMap<>();
+    private final Map<String,Integer> cart=new LinkedHashMap<>();
+    private final Map<Integer,JButton> tableButtons=new LinkedHashMap<>();
+    private final JPanel menuGrid=new JPanel(new GridLayout(0,3,16,16));
+    private final JPanel cartList=new JPanel();
+    private final JLabel total=label("0 đ",24,true,TEXT), connection=label("Chế độ xem thử · chưa kết nối",11,false,MUTED), feedback=label("Chọn bàn và món để bắt đầu phục vụ",12,false,MUTED), orderTableLabel=label("Bàn 01",19,true,TEXT);
+    private final JTextField search=new JTextField();
+    private final JTextArea note=new JTextArea(3,18);
+    private final JTextField host=new JTextField("localhost"), port=new JTextField("1099");
+    private final String username;
+    private NetworkClient net;
+    private int selectedTable=1;
+    private String selectedCategory="Tất cả";
+    private long cartTotal;
 
-    // ═══════════════════════════════════════════
-    //  STATE
-    // ═══════════════════════════════════════════
-    private int selectedTable = 1;
-
-    private final JLabel totalLabel   = Theme.label("0 đ", 23, true, Theme.ORANGE);
-    private final JPanel menuGrid     = Theme.panel(new GridLayout(0, 3, 14, 14));
-    private final DefaultTableModel orderModel = new DefaultTableModel(
-            new Object[]{"Món ăn", "Số lượng", "Thành tiền"},0){
-        @Override public boolean isCellEditable(int r,int c){return false;}
-    };
-    private final JTable orderTable = new JTable(orderModel);
-    private final JLabel selectedLabel = Theme.label("Bàn 01", 20, true, Theme.NAVY);
-    private final JComboBox<Integer> tableBox = new JComboBox<>();
-    private final Map<String, Integer> cart = new LinkedHashMap<>();
-    private final JTextField note = Theme.field("", 18);
-    private final JLabel alert = Theme.label("Chọn món để tạo đơn mới", 12, false, Theme.MUTED);
-
-    // ═══════════════════════════════════════════
-    //  KHỞI TẠO
-    // ═══════════════════════════════════════════
-    public StaffClient() {
-        super("Bảng điều khiển phục vụ", "STAFF");
-
-        for (int i = 1; i <= 30; i++) tableBox.addItem(i);
-        tableBox.addActionListener(e -> {
-            selectedTable = (Integer) tableBox.getSelectedItem();
-            render();
-        });
-
-        render();
-    }
-
-    // ═══════════════════════════════════════════
-    //  METADATA
-    // ═══════════════════════════════════════════
-    @Override
-    protected String[] sideItems() {
-        return new String[]{"Tổng quan", "Thực đơn & đặt món", "Quản lý bàn", "Thanh toán"};
-    }
-
-    @Override
-    protected String subtitle() {
-        return "Đặt món • theo dõi bếp • thanh toán thời gian thực";
-    }
-
-    @Override
-    protected String role() { return "STAFF"; }
-
-    // ═══════════════════════════════════════════
-    //  NHẬN MESSAGE
-    // ═══════════════════════════════════════════
-    @Override
-    protected void onMessage(Message m) {
-        switch (m.getType()) {
-            case SERVE_NOTIFY -> {
-                Protocol.Order o = Protocol.parse(m.getContent());
-                Menu.Dish d = Menu.get(o.dish());
-                alert.setText("✓ Bàn " + o.table() + ": "
-                        + (d == null ? o.dish() : d.name())
-                        + " đã sẵn sàng phục vụ!");
-                java.awt.Toolkit.getDefaultToolkit().beep();
-            }
-            case ORDER_ACK -> alert.setText("✓ " + m.getContent());
-            case BILL_INFO -> showBill(m.getTableNo(), m.getContent());
-            case PAYMENT_DONE -> alert.setText("✓ " + m.getContent());
-            default -> { }
-        }
-    }
-
-    // ═══════════════════════════════════════════
-    //  RENDER
-    // ═══════════════════════════════════════════
-    @Override
-    protected void render() {
-        content.removeAll();
-
-        content.add(buildHeader(), BorderLayout.NORTH);
-
-        JPanel columns = Theme.panel(new BorderLayout(18, 0));
-        columns.add(buildMenuColumn(), BorderLayout.CENTER);
-        columns.add(buildCartColumn(), BorderLayout.EAST);
-        content.add(columns, BorderLayout.CENTER);
-
-        content.revalidate();
-        content.repaint();
-    }
-
-    // ─── Header ───
-    private JPanel buildHeader() {
-        JPanel header = Theme.panel(new BorderLayout());
-
-        JPanel left = Theme.panel(new GridLayout(2, 1, 0, 5));
-        left.add(Theme.label("THỰC ĐƠN HÔM NAY", 12, true, Theme.ORANGE));
-        left.add(Theme.label("Hương vị dành riêng cho bạn", 22, true, Theme.NAVY));
-        header.add(left, BorderLayout.WEST);
-
-        JPanel select = Theme.panel(new FlowLayout(FlowLayout.RIGHT));
-        select.add(Theme.label("Đang phục vụ", 13, false, Theme.MUTED));
-        tableBox.setSelectedItem(selectedTable);
-        select.add(tableBox);
-        header.add(select, BorderLayout.EAST);
-
-        return header;
-    }
-
-    // ─── Cột trái: menu ───
-    private JPanel buildMenuColumn() {
-        JPanel menus = Theme.panel(new BorderLayout(0, 14));
-
-        menuGrid.removeAll();
-        for (Menu.Dish d : Menu.ITEMS) menuGrid.add(dishCard(d));
-
-        JPanel menuWrap = Theme.panel(new BorderLayout());
-        menuWrap.add(menuGrid, BorderLayout.NORTH);
-        menus.add(scroll(menuWrap), BorderLayout.CENTER);
-
-        return menus;
-    }
-
-    // ─── Cột phải: giỏ hàng + thanh toán ───
-    private JPanel buildCartColumn() {
-        JPanel right = Theme.card(new BorderLayout(0, 14));
-        right.setPreferredSize(new Dimension(330, 0));
-
-        right.add(buildCartHeader(), BorderLayout.NORTH);
-        right.add(buildCartList(), BorderLayout.CENTER);
-        right.add(buildCartBottom(), BorderLayout.SOUTH);
-
-        return right;
-    }
-
-    private JPanel buildCartHeader() {
-        JPanel rtop = Theme.panel(new GridLayout(3, 1, 0, 5));
-        selectedLabel.setText(String.format("Bàn %02d", selectedTable));
-        rtop.add(selectedLabel);
-        rtop.add(Theme.label("GIỎ HÀNG / ĐƠN HIỆN TẠI", 11, true, Theme.MUTED));
-        rtop.add(alert);
-        return rtop;
-    }
-
-    private JScrollPane buildCartList() {
-        orderModel.setRowCount(0);
-        long total = 0;
-        // Show already sent items and pending cart items in the same table.
-        for (Protocol.Order o : orders.values()) {
-            if (o.table()!=selectedTable) continue;
-            Menu.Dish d=Menu.get(o.dish()); if(d==null)continue;
-            long line=(long)d.price()*o.qty();total+=line;
-            orderModel.addRow(new Object[]{d.name(),o.qty(),Theme.money(line)});
-        }
-        for (var e:cart.entrySet()) {
-            Menu.Dish d=Menu.get(e.getKey());if(d==null)continue;
-            long line=(long)d.price()*e.getValue();total+=line;
-            orderModel.addRow(new Object[]{d.name()+" (chưa gửi)",e.getValue(),Theme.money(line)});
-        }
-        cartTotal=total;
-        orderTable.setRowHeight(34);
-        orderTable.setFont(new Font("Segoe UI",Font.PLAIN,12));
-        orderTable.getTableHeader().setFont(new Font("Segoe UI",Font.BOLD,12));
-        orderTable.setFillsViewportHeight(true);
-        orderTable.getColumnModel().getColumn(0).setPreferredWidth(145);
-        orderTable.getColumnModel().getColumn(1).setPreferredWidth(65);
-        orderTable.getColumnModel().getColumn(2).setPreferredWidth(105);
-        return scroll(orderTable);
-    }
-
-    private long cartTotal = 0;   // lưu tạm để bottom dùng
-
-    private JPanel buildCartBottom() {
-        JPanel bottom = Theme.panel(new GridLayout(0, 1, 0, 9));
-
-        bottom.add(Theme.label("Ghi chú cho bếp", 12, true, Theme.MUTED));
-        bottom.add(note);
-
-        totalLabel.setText(Theme.money(cartTotal));
-        bottom.add(totalLabel);
-
-        // Nút gửi đơn
-        JButton place = Theme.button("Gửi đơn đến bếp  →", Theme.ORANGE);
-        place.addActionListener(e -> {
-            if (cart.isEmpty()) {
-                notice("Vui lòng chọn món trước");
-                return;
-            }
-            for (var entry : new LinkedHashMap<>(cart).entrySet()) {
-                send(Message.Type.CREATE_ORDER, selectedTable,
-                        entry.getKey() + "\t" + entry.getValue()
-                        + "\t" + Protocol.encode(note.getText()));
-            }
-            cart.clear();
-            note.setText("");
-            render();
-        });
-        bottom.add(place);
-
-        // Nút xem hoá đơn
-        JButton bill = Theme.button("Xem hóa đơn & thanh toán", Theme.NAVY);
-        bill.addActionListener(e ->
-                send(Message.Type.REQUEST_CHECKOUT, selectedTable, ""));
-        bottom.add(bill);
-
-        return bottom;
-    }
-
-    // ═══════════════════════════════════════════
-    //  TIỆN ÍCH
-    // ═══════════════════════════════════════════
-    private String status(String s) {
-        return switch (s) {
-            case "NEW"     -> "Chờ bếp";
-            case "COOKING" -> "Đang chế biến";
-            case "READY"   -> "✓ Sẵn sàng";
-            default        -> s;
-        };
-    }
-
-    private JPanel cartLine(String name, String value, Runnable remove) {
-        JPanel p = Theme.panel(new BorderLayout());
-        p.setBorder(new EmptyBorder(8, 0, 8, 0));
-        p.add(Theme.label(name, 12, true, Theme.NAVY), BorderLayout.CENTER);
-
-        JPanel r = Theme.panel(new FlowLayout(FlowLayout.RIGHT, 3, 0));
-        r.add(Theme.label(value, 11, false, Theme.MUTED));
-
-        if (remove != null) {
-            JButton b = new JButton("×");
-            b.addActionListener(e -> remove.run());
-            r.add(b);
-        }
-        p.add(r, BorderLayout.EAST);
-
-        return p;
-    }
-
-    private JPanel dishCard(Menu.Dish d) {
-        JPanel p = Theme.card(new BorderLayout(0, 8));
-        p.add(new FoodArt(d.icon()), BorderLayout.NORTH);
-
-        JPanel info = Theme.panel(new GridLayout(3, 1, 0, 3));
-        info.add(Theme.label(d.category().toUpperCase(), 10, true, Theme.ORANGE));
-        info.add(Theme.label(d.name(), 15, true, Theme.NAVY));
-        info.add(Theme.label(d.description(), 11, false, Theme.MUTED));
-        p.add(info, BorderLayout.CENTER);
-
-        JPanel bottom = Theme.panel(new BorderLayout());
-        bottom.add(Theme.label(Theme.money(d.price()), 14, true, Theme.NAVY),
-                BorderLayout.WEST);
-
-        JButton add = Theme.button("+ Thêm", Theme.GREEN);
-        add.addActionListener(e -> {
-            cart.merge(d.id(), 1, Integer::sum);
-            render();
-        });
-        bottom.add(add, BorderLayout.EAST);
-
-        p.add(bottom, BorderLayout.SOUTH);
-        return p;
-    }
-
-    private void showBill(int table, String data) {
-        String[] lines = data.split("\n");
-        long total = 0;
-        StringBuilder b = new StringBuilder(
-                "SAVORY RESTAURANT\n------------------------------\nBÀN " + table + "\n\n");
-
-        for (String line : lines) {
-            if (line.startsWith("TOTAL\t")) {
-                total = Long.parseLong(line.substring(6));
-            } else {
-                b.append(line).append(" đ\n");
-            }
-        }
-        b.append("\nTỔNG THANH TOÁN: ").append(Theme.money(total));
-
-        Object[] options = {"Xác nhận đã thu tiền", "Đóng"};
-        int choice = JOptionPane.showOptionDialog(
-                this, b.toString(), "HÓA ĐƠN",
-                JOptionPane.YES_NO_OPTION, JOptionPane.PLAIN_MESSAGE,
-                null, options, options[1]);
-
-        if (choice == 0) send(Message.Type.CONFIRM_PAYMENT, table, "");
-    }
-
-    // ═══════════════════════════════════════════
-    //  ENTRY
-    // ═══════════════════════════════════════════
-    public static void main(String[] args) {
-        SwingUtilities.invokeLater(() -> new StaffClient().setVisible(true));
-    }
+    public StaffClient(){super("RestaurantSystem · POS phục vụ");username=System.getProperty("restaurant.username","staff");setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);setSize(1440,900);setMinimumSize(new Dimension(1180,760));setLocationRelativeTo(null);buildWindow();initNetwork();}
+    private void buildWindow(){JPanel root=new JPanel(new BorderLayout());root.setBackground(BG);root.add(buildRail(),BorderLayout.WEST);JPanel workspace=new JPanel(new BorderLayout(18,0));workspace.setOpaque(false);workspace.setBorder(new EmptyBorder(22,22,18,24));workspace.add(buildCenter(),BorderLayout.CENTER);workspace.add(buildOrderPanel(),BorderLayout.EAST);root.add(workspace,BorderLayout.CENTER);setContentPane(root);render();}
+    private JPanel buildRail(){JPanel rail=new JPanel();rail.setBackground(DARK);rail.setPreferredSize(new Dimension(92,0));rail.setBorder(new EmptyBorder(22,12,18,12));rail.setLayout(new BoxLayout(rail,BoxLayout.Y_AXIS));JLabel logo=label("R",28,true,WHITE);logo.setHorizontalAlignment(SwingConstants.CENTER);logo.setOpaque(true);logo.setBackground(ORANGE);logo.setBorder(new EmptyBorder(7,13,7,13));logo.setAlignmentX(Component.CENTER_ALIGNMENT);rail.add(logo);rail.add(Box.createVerticalStrut(28));String[][] nav={{"⌂","Bán hàng"},{"▦","Bàn ăn"},{"☷","Thực đơn"},{"◷","Lịch sử"},{"⚙","Cài đặt"}};for(int i=0;i<nav.length;i++){rail.add(railButton(nav[i][0],nav[i][1],i==0));rail.add(Box.createVerticalStrut(10));}rail.add(Box.createVerticalGlue());JButton logout=railButton("↪","Đăng xuất",false);logout.addActionListener(e->{dispose();new LoginApp().setVisible(true);});rail.add(logout);return rail;}
+    private JButton railButton(String icon,String hint,boolean active){JButton b=new JButton(icon);b.setToolTipText(hint);b.setFont(new Font("Segoe UI Symbol",Font.PLAIN,22));b.setForeground(active?DARK:new Color(194,232,208));b.setBackground(active?SOFT:DARK);b.setBorder(new EmptyBorder(13,14,13,14));b.setFocusPainted(false);b.setOpaque(true);b.setAlignmentX(Component.CENTER_ALIGNMENT);return b;}
+    private JPanel buildCenter(){JPanel center=new JPanel(new BorderLayout(0,15));center.setOpaque(false);center.add(buildTopBar(),BorderLayout.NORTH);JPanel body=new JPanel(new BorderLayout(0,15));body.setOpaque(false);body.add(buildFloorPlan(),BorderLayout.NORTH);body.add(buildMenuArea(),BorderLayout.CENTER);center.add(body,BorderLayout.CENTER);return center;}
+    private JPanel buildTopBar(){JPanel top=new JPanel(new BorderLayout(18,0));top.setOpaque(false);JPanel title=new JPanel(new GridLayout(2,1,0,3));title.setOpaque(false);title.add(label("Bán hàng tại bàn",25,true,TEXT));title.add(label("Chọn món nhanh · gửi yêu cầu trực tiếp xuống bếp",12,false,MUTED));top.add(title,BorderLayout.WEST);JPanel actions=new JPanel(new BorderLayout(10,0));actions.setOpaque(false);search.setColumns(22);search.setFont(new Font("Segoe UI",Font.PLAIN,12));search.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER,1,true),new EmptyBorder(10,13,10,13)));search.setToolTipText("Tìm tên món, mã món hoặc danh mục");search.getDocument().addDocumentListener(new DocumentListener(){public void insertUpdate(DocumentEvent e){renderMenu();}public void removeUpdate(DocumentEvent e){renderMenu();}public void changedUpdate(DocumentEvent e){renderMenu();}});actions.add(search,BorderLayout.CENTER);JButton settings=smallButton("⋮",WHITE,TEXT);settings.addActionListener(e->showConnectionDialog());actions.add(settings,BorderLayout.EAST);top.add(actions,BorderLayout.CENTER);JPanel status=new JPanel(new FlowLayout(FlowLayout.RIGHT,4,0));status.setOpaque(false);status.add(label("●",14,true,GREEN));status.add(connection);top.add(status,BorderLayout.SOUTH);return top;}
+    private JPanel buildFloorPlan(){JPanel panel=card();panel.setLayout(new BorderLayout(0,9));JPanel heading=new JPanel(new BorderLayout());heading.setOpaque(false);heading.add(label("SƠ ĐỒ BÀN ĂN",11,true,MUTED),BorderLayout.WEST);JPanel legend=new JPanel(new FlowLayout(FlowLayout.RIGHT,10,0));legend.setOpaque(false);legend.add(legend("Trống",new Color(226,241,230)));legend.add(legend("Đang phục vụ",new Color(255,235,215)));legend.add(legend("Đã đặt",new Color(226,236,252)));legend.add(legend("Chờ thanh toán",new Color(255,222,222)));heading.add(legend,BorderLayout.EAST);panel.add(heading,BorderLayout.NORTH);JPanel tables=new JPanel(new GridLayout(2,9,8,8));tables.setOpaque(false);for(int table=1;table<=18;table++)tables.add(tableButton(table));panel.add(tables,BorderLayout.CENTER);return panel;}
+    private JPanel legend(String text,Color color){JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,3,0));p.setOpaque(false);p.add(label("●",12,true,color.darker()));p.add(label(text,10,false,MUTED));return p;}
+    private JButton tableButton(int table){String state=tableState(table);JButton b=smallButton("Bàn "+String.format("%02d",table),tableColor(state),TEXT);b.setToolTipText(state);b.setBorder(new EmptyBorder(9,5,9,5));b.addActionListener(e->{selectedTable=table;render();});tableButtons.put(table,b);return b;}
+    private Color tableColor(String state){return switch(state){case "Đang phục vụ"->new Color(255,235,215);case "Đã đặt"->new Color(226,236,252);case "Chờ thanh toán"->new Color(255,222,222);default->new Color(226,241,230);};}
+    private JPanel buildMenuArea(){JPanel area=new JPanel(new BorderLayout(0,12));area.setOpaque(false);JPanel heading=new JPanel(new BorderLayout(10,0));heading.setOpaque(false);heading.add(label("Thực đơn",19,true,TEXT),BorderLayout.WEST);JPanel categories=new JPanel(new FlowLayout(FlowLayout.RIGHT,6,0));categories.setOpaque(false);for(String category:new String[]{"Tất cả","Khai vị","Món chính","Tráng miệng","Đồ uống"}){JButton filter=smallButton(category,selectedCategory.equals(category)?GREEN:WHITE,selectedCategory.equals(category)?WHITE:TEXT);filter.addActionListener(e->{selectedCategory=category;renderMenu();});categories.add(filter);}heading.add(categories,BorderLayout.CENTER);area.add(heading,BorderLayout.NORTH);menuGrid.setOpaque(false);JScrollPane scroll=new JScrollPane(menuGrid);scroll.setBorder(BorderFactory.createEmptyBorder());scroll.getViewport().setOpaque(false);scroll.setOpaque(false);scroll.getVerticalScrollBar().setUnitIncrement(18);area.add(scroll,BorderLayout.CENTER);return area;}
+    private void renderMenu(){menuGrid.removeAll();for(Menu.Dish dish:Menu.search(search.getText()))if(selectedCategory.equals("Tất cả")||selectedCategory.equals(dish.category()))menuGrid.add(dishCard(dish));menuGrid.revalidate();menuGrid.repaint();}
+    private JPanel dishCard(Menu.Dish dish){JPanel p=card();p.setLayout(new BorderLayout(0,8));p.setPreferredSize(new Dimension(218,260));p.add(new FoodArt(dish.icon()),BorderLayout.NORTH);JPanel info=new JPanel(new GridLayout(3,1,0,3));info.setOpaque(false);info.add(label(dish.category().toUpperCase(),9,true,ORANGE));info.add(label(dish.name(),14,true,TEXT));info.add(label(dish.description(),10,false,MUTED));p.add(info,BorderLayout.CENTER);JPanel bottom=new JPanel(new BorderLayout(8,0));bottom.setOpaque(false);bottom.add(label(money(dish.price()),13,true,DARK),BorderLayout.WEST);JButton add=smallButton("＋ Thêm",SOFT,DARK);add.addActionListener(e->{cart.merge(dish.id(),1,Integer::sum);renderCart();});bottom.add(add,BorderLayout.EAST);p.add(bottom,BorderLayout.SOUTH);return p;}
+    private JPanel buildOrderPanel(){JPanel panel=card();panel.setPreferredSize(new Dimension(360,0));panel.setLayout(new BorderLayout(0,14));JPanel head=new JPanel(new BorderLayout());head.setOpaque(false);JPanel tableInfo=new JPanel(new GridLayout(2,1,0,2));tableInfo.setOpaque(false);tableInfo.add(orderTableLabel);tableInfo.add(label("Đơn đang phục vụ",11,false,MUTED));head.add(tableInfo,BorderLayout.WEST);JButton edit=smallButton("✎",WHITE,TEXT);edit.setToolTipText("Chọn bàn từ sơ đồ");head.add(edit,BorderLayout.EAST);panel.add(head,BorderLayout.NORTH);cartList.setOpaque(false);cartList.setLayout(new BoxLayout(cartList,BoxLayout.Y_AXIS));JScrollPane list=new JScrollPane(cartList);list.setBorder(BorderFactory.createEmptyBorder());list.getViewport().setOpaque(false);list.setOpaque(false);panel.add(list,BorderLayout.CENTER);JPanel bottom=new JPanel();bottom.setOpaque(false);bottom.setLayout(new BoxLayout(bottom,BoxLayout.Y_AXIS));bottom.add(label("GHI CHÚ CHO BẾP",10,true,MUTED));note.setLineWrap(true);note.setWrapStyleWord(true);note.setFont(new Font("Segoe UI",Font.PLAIN,12));note.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER,1,true),new EmptyBorder(8,9,8,9)));bottom.add(Box.createVerticalStrut(5));bottom.add(note);bottom.add(Box.createVerticalStrut(13));JPanel totalRow=new JPanel(new BorderLayout());totalRow.setOpaque(false);totalRow.add(label("Tạm tính",12,false,MUTED),BorderLayout.WEST);totalRow.add(total,BorderLayout.EAST);bottom.add(totalRow);bottom.add(Box.createVerticalStrut(10));bottom.add(feedback);bottom.add(Box.createVerticalStrut(9));JButton send=bigButton("Gửi yêu cầu xuống bếp",GREEN);send.addActionListener(e->sendOrder());bottom.add(send);JButton bill=bigButton("Xem hóa đơn / thanh toán",WHITE);bill.setForeground(DARK);bill.setBorder(BorderFactory.createLineBorder(GREEN,1,true));bill.addActionListener(e->send(new Message(Message.Type.REQUEST_CHECKOUT,"STAFF",selectedTable,"")));bottom.add(Box.createVerticalStrut(7));bottom.add(bill);panel.add(bottom,BorderLayout.SOUTH);return panel;}
+    private void renderCart(){cartList.removeAll();cartTotal=0;boolean empty=true;for(Protocol.Order order:orders.values()){if(order.table()!=selectedTable||"PAID".equals(order.status()))continue;Menu.Dish dish=Menu.get(order.dish());if(dish==null)continue;empty=false;cartTotal+=(long)dish.price()*order.qty();cartList.add(orderLine(dish.name(),order.qty(),statusText(order.status()),null));}for(Map.Entry<String,Integer> entry:new LinkedHashMap<>(cart).entrySet()){Menu.Dish dish=Menu.get(entry.getKey());if(dish==null)continue;empty=false;cartTotal+=(long)dish.price()*entry.getValue();cartList.add(orderLine(dish.name(),entry.getValue(),"Chưa gửi",()->{if(entry.getValue()<=1)cart.remove(entry.getKey());else cart.put(entry.getKey(),entry.getValue()-1);renderCart();}));}if(empty)cartList.add(label("Chưa có món trong đơn",13,false,MUTED));total.setText(money(cartTotal));cartList.revalidate();cartList.repaint();}
+    private JPanel orderLine(String name,int quantity,String state,Runnable remove){JPanel row=card();row.setLayout(new BorderLayout(7,0));row.setBorder(new EmptyBorder(10,10,10,10));JPanel info=new JPanel(new GridLayout(2,1,0,3));info.setOpaque(false);info.add(label(name,12,true,TEXT));info.add(label(quantity+" món · "+state,10,false,state.equals("Chưa gửi")?ORANGE:MUTED));row.add(info,BorderLayout.CENTER);if(remove!=null){JButton minus=smallButton("−",new Color(244,249,245),DARK);minus.addActionListener(e->remove.run());row.add(minus,BorderLayout.EAST);}row.setAlignmentX(Component.LEFT_ALIGNMENT);return row;}
+    private void sendOrder(){if(cart.isEmpty()){feedback.setText("Hãy chọn ít nhất một món trước");return;}for(Map.Entry<String,Integer> item:new LinkedHashMap<>(cart).entrySet())send(new Message(Message.Type.CREATE_ORDER,"STAFF",selectedTable,item.getKey()+"\t"+item.getValue()+"\t"+Protocol.encode(note.getText())));cart.clear();note.setText("");feedback.setText("✓ Đã gửi yêu cầu xuống bếp");renderCart();}
+    private void initNetwork(){net=new NetworkClient("STAFF",message->SwingUtilities.invokeLater(()->receive(message)),state->SwingUtilities.invokeLater(()->{connection.setText(state);connection.setForeground(state.startsWith("Đã")?GREEN:ORANGE);}));net.setUsername(username);if(!System.getProperty("restaurant.username","").isBlank()){String h=System.getProperty("restaurant.host","localhost");try{int p=Integer.parseInt(System.getProperty("restaurant.port","1099"));net.connect(h,p,h,p==1099?1100:1099);}catch(NumberFormatException e){connection.setText("Cổng không hợp lệ");}}}
+    private void receive(Message message){if(message.getType()==Message.Type.SNAPSHOT){orders.clear();for(String line:message.getContent().split("\\n"))try{if(!line.isBlank()){Protocol.Order o=Protocol.parse(line);orders.put(o.id(),o);}}catch(RuntimeException ignored){}render();return;}switch(message.getType()){case SERVE_NOTIFY->{feedback.setText("✓ Bàn "+message.getTableNo()+" có món sẵn sàng");render();Toolkit.getDefaultToolkit().beep();}case ORDER_ACK->feedback.setText("✓ "+message.getContent());case PAYMENT_DONE->{feedback.setText("✓ "+message.getContent());render();}case BILL_INFO->showBill(message.getTableNo(),message.getContent());case ERROR->feedback.setText("! "+message.getContent());default->{}}}
+    private void render(){orderTableLabel.setText("Bàn "+String.format("%02d",selectedTable));for(Map.Entry<Integer,JButton> entry:tableButtons.entrySet()){String state=tableState(entry.getKey());entry.getValue().setBackground(tableColor(state));entry.getValue().setToolTipText(state);}renderMenu();renderCart();repaint();}
+    private String tableState(int table){boolean has=false,waiting=false;for(Protocol.Order order:orders.values()){if(order.table()!=table||"PAID".equals(order.status()))continue;has=true;waiting|="READY".equals(order.status())||"WAIT_PAYMENT".equals(order.status());}if(waiting)return"Chờ thanh toán";if(has)return"Đang phục vụ";if(table==3||table==11)return"Đã đặt";return"Trống";}
+    private String statusText(String status){return switch(status){case"NEW"->"Chờ bếp";case"COOKING"->"Đang chế biến";case"READY"->"Sẵn sàng";default->status;};}
+    private void showConnectionDialog(){JPanel form=new JPanel(new GridLayout(0,2,8,8));form.add(new JLabel("Máy chủ"));form.add(host);form.add(new JLabel("Cổng RMI"));form.add(port);if(JOptionPane.showConfirmDialog(this,form,"Kết nối hệ thống",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)try{net.close();net.setUsername(username);net.connect(host.getText().trim(),Integer.parseInt(port.getText().trim()));}catch(NumberFormatException e){feedback.setText("Cổng kết nối không hợp lệ");}}
+    private void showBill(int table,String data){StringBuilder text=new StringBuilder("HÓA ĐƠN BÀN ").append(table).append("\n----------------------\n");long amount=0;for(String line:data.split("\\n")){if(line.startsWith("TOTAL\t"))amount=Long.parseLong(line.substring(6));else text.append(line).append(" đ\n");}text.append("\nTỔNG: ").append(money(amount));if(JOptionPane.showConfirmDialog(this,text.toString(),"Hóa đơn",JOptionPane.OK_CANCEL_OPTION)==JOptionPane.OK_OPTION)send(new Message(Message.Type.CONFIRM_PAYMENT,"STAFF",table,""));}
+    private void send(Message message){net.send(message);}
+    private JPanel card(){JPanel p=new JPanel();p.setOpaque(true);p.setBackground(WHITE);p.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(BORDER,1,true),new EmptyBorder(14,15,14,15)));return p;}
+    private JButton smallButton(String text,Color background,Color foreground){JButton b=new JButton(text);b.setFont(new Font("Segoe UI",Font.BOLD,11));b.setForeground(foreground);b.setBackground(background);b.setFocusPainted(false);b.setBorder(new EmptyBorder(9,12,9,12));b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));return b;}
+    private JButton bigButton(String text,Color background){JButton b=smallButton(text,background,background.equals(WHITE)?TEXT:WHITE);b.setFont(new Font("Segoe UI",Font.BOLD,12));b.setMaximumSize(new Dimension(Integer.MAX_VALUE,44));b.setAlignmentX(Component.LEFT_ALIGNMENT);return b;}
+    private static JLabel label(String text,int size,boolean bold,Color color){JLabel l=new JLabel(text);l.setFont(new Font("Segoe UI",bold?Font.BOLD:Font.PLAIN,size));l.setForeground(color);return l;}
+    private String money(long value){return String.format("%,d đ",value).replace(',','.');}
+    public static void main(String[] args){SwingUtilities.invokeLater(()->new StaffClient().setVisible(true));}
 }

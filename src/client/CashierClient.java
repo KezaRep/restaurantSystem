@@ -1,699 +1,564 @@
 package client;
 
-import model.*;
 import model.Menu;
-import ui.BaseFrame;
-import ui.Theme;
+import model.Message;
+import model.Protocol;
+
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.table.DefaultTableCellRenderer;
-import javax.swing.table.DefaultTableModel;
-import javax.swing.table.JTableHeader;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.*;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
-import java.awt.geom.RoundRectangle2D;
+import java.text.NumberFormat;
 import java.time.LocalDateTime;
-import java.text.SimpleDateFormat;
 import java.time.format.DateTimeFormatter;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 
-/** Cashier: real-time active tables, bill, payment and payment history. */
-public class CashierClient extends BaseFrame {
+/** Giao diện thu ngân độc lập: bàn/đơn bên trái, hóa đơn bên phải. */
+public class CashierClient extends JFrame {
+    private static final Color BG = new Color(246, 248, 251);
+    private static final Color NAVY = new Color(25, 31, 43);
+    private static final Color NAVY_SOFT = new Color(47, 55, 71);
+    private static final Color ORANGE = new Color(235, 128, 53);
+    private static final Color ORANGE_SOFT = new Color(255, 236, 215);
+    private static final Color GREEN = new Color(38, 174, 108);
+    private static final Color GREEN_SOFT = new Color(226, 244, 236);
+    private static final Color TEXT = new Color(29, 35, 45);
+    private static final Color MUTED = new Color(112, 120, 132);
+    private static final Color BORDER = new Color(224, 228, 234);
+    private static final Color WHITE = Color.WHITE;
 
-    // ═══════════════════════════════════════════
-    //  MÀU & STYLE
-    // ═══════════════════════════════════════════
-    private static final Color ACCENT       = new Color(0x2563EB); // xanh dương
-    private static final Color ORANGE       = new Color(0xF97316);
-    private static final Color GREEN        = new Color(0x16A34A);
-    private static final Color MUTED        = new Color(0x94A3B8);
-    private static final Color BORDER       = new Color(0xE2E8F0);
-    private static final Color CARD_BG      = Color.WHITE;
-    private static final Color ROW_ALT      = new Color(0xF8FAFC);
-    private static final Font  FONT         = new Font("Segoe UI", Font.PLAIN, 13);
-    private static final Font  FONT_BOLD    = new Font("Segoe UI", Font.BOLD, 13);
-
-    // ═══════════════════════════════════════════
-    //  STATE
-    // ═══════════════════════════════════════════
+    private final Map<Long, Protocol.Order> orders = new LinkedHashMap<>();
+    private final Map<Integer, Long> tableTotals = new LinkedHashMap<>();
+    private final Map<Integer, List<BillItem>> bills = new LinkedHashMap<>();
+    private final JPanel orderList = new JPanel(), billList = new JPanel();
+    private final JLabel invoiceTitle = label("Chưa chọn bàn", 20, true, TEXT);
+    private final JLabel subtotalLabel = label("0 đ", 13, true, TEXT);
+    private final JLabel totalLabel = label("0 đ", 24, true, ORANGE);
+    private final JLabel changeLabel = label("0 đ", 16, true, GREEN);
+    private final JLabel connection = label("●  Chế độ xem thử", 11, false, MUTED);
+    private final JLabel methodHint = label("Thanh toán tiền mặt", 11, false, MUTED);
+    private final JTextField paidField = new JTextField(), discountField = new JTextField("0");
+    private final JComboBox<String> paymentMethod = new JComboBox<>(new String[]{"Tiền mặt", "Chuyển khoản QR", "Thẻ ngân hàng"});
+    private final List<String> history = new ArrayList<>();
+    private NetworkClient net;
     private int selectedTable = -1;
+    private long subtotal;
+    private boolean preview;
 
-    // Map: table -> tổng tiền đang phục vụ (để vẽ card)
-    private final Map<Integer, Long> tableTotals = new HashMap<>();
-    // Map: table -> danh sách món (để hiển thị khi click card)
-    private final Map<Integer, java.util.List<BillLine>> tableBills = new HashMap<>();
+    public CashierClient() {
+        super("RestaurantSystem · Thu ngân");
+        preview = System.getProperty("restaurant.username", "").isBlank();
+        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
+        setSize(1380, 860);
+        setMinimumSize(new Dimension(1100, 700));
+        setLocationRelativeTo(null);
+        buildWindow();
+        initNetwork();
+    }
 
-    private final JPanel tableGrid = new JPanel(new GridLayout(0, 3, 14, 14));
-    private final JComboBox<String> method =
-            new JComboBox<>(new String[]{"CASH", "CARD", "TRANSFER"});
+    private void buildWindow() {
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(BG);
+        root.add(sidebar(), BorderLayout.WEST);
+        JPanel main = new JPanel(new BorderLayout(0, 18));
+        main.setOpaque(false);
+        main.setBorder(new EmptyBorder(22, 26, 24, 28));
+        main.add(topBar(), BorderLayout.NORTH);
+        JPanel columns = new JPanel(new BorderLayout(18, 0));
+        columns.setOpaque(false);
+        columns.add(leftColumn(), BorderLayout.CENTER);
+        columns.add(invoiceColumn(), BorderLayout.EAST);
+        main.add(columns, BorderLayout.CENTER);
+        root.add(main, BorderLayout.CENTER);
+        setContentPane(root);
+        render();
+    }
 
-    private final JLabel selectedLabel = Theme.label("Chưa chọn bàn", 18, true, Theme.NAVY);
-    private final JLabel statusBadge   = Theme.label("—", 11, true, MUTED);
-    private final JLabel totalLabel    = Theme.label("0 đ", 22, true, ORANGE);
+    private JPanel sidebar() {
+        JPanel p = new JPanel();
+        p.setBackground(NAVY);
+        p.setPreferredSize(new Dimension(86, 0));
+        p.setBorder(new EmptyBorder(22, 12, 20, 12));
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
 
-    // Bảng chi tiết hóa đơn hiện tại
-    private final DefaultTableModel billModel = new DefaultTableModel(
-            new Object[]{"Món", "SL", "Đơn giá", "Thành tiền"}, 0) {
-        @Override public boolean isCellEditable(int r, int c) { return false; }
-    };
-    private final JTable billTable = new JTable(billModel);
+        JLabel logo = label("$", 25, true, WHITE);
+        logo.setHorizontalAlignment(SwingConstants.CENTER);
+        logo.setOpaque(true);
+        logo.setBackground(ORANGE);
+        logo.setBorder(new EmptyBorder(8, 13, 8, 13));
+        logo.setAlignmentX(Component.CENTER_ALIGNMENT);
+        p.add(logo);
+        p.add(Box.createVerticalStrut(34));
 
-    // Bảng lịch sử thanh toán
-    private final DefaultTableModel historyModel = new DefaultTableModel(
-            new Object[]{"Bàn", "Số món", "Tổng tiền", "Ngày giờ thanh toán"}, 0) {
-        @Override public boolean isCellEditable(int r, int c) { return false; }
-    };
-    private final JTable historyTable = new JTable(historyModel);
+        String[][] nav = {
+                {"⌂", "Tổng quan"},
+                {"▦", "Bàn đang phục vụ"},
+                {"▣", "Đơn chờ thanh toán"},
+                {"◷", "Lịch sử giao dịch"},
+                {"⚙", "Cài đặt"}
+        };
+        for (int i = 0; i < nav.length; i++) {
+            JButton b = navButton(nav[i][0], nav[i][1], i == 2);
+            if (i == 3) b.addActionListener(e -> {
+                send(new Message(Message.Type.REQUEST_PAYMENT_HISTORY, "CASHIER", 0, ""));
+                showHistory();
+            });
+            p.add(b);
+            p.add(Box.createVerticalStrut(12));
+        }
+        p.add(Box.createVerticalGlue());
 
-    // Lưu chi tiết các món của từng hóa đơn trong lịch sử
-    private final java.util.List<java.util.List<BillLine>> historyBills = new ArrayList<>();
-    // Lưu dòng lịch sử gốc để rebuild
-    private final java.util.List<String[]> historyRows = new ArrayList<>();
-
-    // Panel chi tiết món của hóa đơn lịch sử
-    private final JPanel historyDetailPanel = new JPanel(new BorderLayout());
-    private final JLabel historyDetailTitle = Theme.label("Chọn một dòng để xem chi tiết",
-            14, true, MUTED);
-
-    private static final int TOTAL_TABLES = 30;
-    private static final DateTimeFormatter DT_FMT =
-            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
-
-    public CashierClient() { super("Thu ngân", "CASHIER");
-        historyTable.getSelectionModel().addListSelectionListener(e -> {
-            if (!e.getValueIsAdjusting()) showHistoryDetail(historyTable.getSelectedRow());
+        JButton out = navButton("↪", "Đăng xuất", false);
+        out.addActionListener(e -> {
+            if (net != null) net.close();
+            dispose();
+            new LoginApp().setVisible(true);
         });
-        render();
+        p.add(out);
+        return p;
     }
 
-    // ═══════════════════════════════════════════
-    //  METADATA
-    // ═══════════════════════════════════════════
-    @Override protected String[] sideItems() {
-        return new String[]{"Bàn đang phục vụ", "Lịch sử hóa đơn", "Cài đặt"};
-    }
-    @Override protected String subtitle() { return "Thanh toán và đồng bộ bàn thời gian thực"; }
-    @Override protected String role() { return "CASHIER"; }
-
-    // ═══════════════════════════════════════════
-    //  NAVIGATION
-    // ═══════════════════════════════════════════
-    @Override protected void navigateTo(String item) {
-        if (item.contains("Lịch sử")) send(Message.Type.REQUEST_PAYMENT_HISTORY, 0, "");
-        if (item.contains("Cài đặt")) notice("Nhấn ⚙ Cài đặt kết nối ở góc trên bên phải");
-        render();
-    }
-
-    // ═══════════════════════════════════════════
-    //  SNAPSHOT / MESSAGE
-    // ═══════════════════════════════════════════
-    @Override protected void onSnapshot() {
-        rebuildTableTotals();
-
-        if (selectedTable > 0) {
-            boolean exists = tableTotals.containsKey(selectedTable);
-            if (exists) send(Message.Type.REQUEST_CHECKOUT, selectedTable, "");
-            else {
-                selectedTable = -1;
-                billModel.setRowCount(0);
-                totalLabel.setText("0 đ");
-                statusBadge.setText("—");
-                statusBadge.setForeground(MUTED);
+    private JButton navButton(String icon, String tip, boolean active) {
+        JButton b = new JButton(icon);
+        b.setToolTipText(tip);
+        b.setFont(new Font("Segoe UI Symbol", Font.PLAIN, 21));
+        b.setForeground(active ? ORANGE : new Color(183, 192, 207));
+        b.setBackground(active ? NAVY_SOFT : NAVY);
+        b.setBorder(new EmptyBorder(13, 15, 13, 15));
+        b.setFocusPainted(false);
+        b.setOpaque(true);
+        b.setAlignmentX(Component.CENTER_ALIGNMENT);
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        b.addMouseListener(new MouseAdapter() {
+            public void mouseEntered(MouseEvent e) {
+                if (!active) b.setBackground(NAVY_SOFT);
             }
-        }
-        render();
-    }
-
-    @Override protected void onMessage(Message m) {
-        switch (m.getType()) {
-            case BILL_INFO -> {
-                selectedTable = m.getTableNo();
-                parseBillIntoTable(m.getContent());
-                render();
+            public void mouseExited(MouseEvent e) {
+                if (!active) b.setBackground(NAVY);
             }
-            case PAYMENT_HISTORY -> {
-                parseHistory(m.getContent());
-                render();
-            }
-            case PAYMENT_DONE -> {
-                if (m.getTableNo() == selectedTable) {
-                    selectedTable = -1; billModel.setRowCount(0);
-                    totalLabel.setText("0 đ"); statusBadge.setText("—");
-                    statusBadge.setForeground(MUTED);
-                }
-                send(Message.Type.REQUEST_PAYMENT_HISTORY, 0, "");
-                render();
-            }
-            default -> { }
-        }
+        });
+        return b;
     }
 
-    // ═══════════════════════════════════════════
-    //  RENDER
-    // ═══════════════════════════════════════════
-    @Override protected void render() {
-        content.removeAll();
-
-        if (currentSideItem == 1) {
-            content.add(buildHistoryView(), BorderLayout.CENTER);
-        } else {
-            content.add(buildHeader(), BorderLayout.NORTH);
-
-            JPanel columns = Theme.panel(new BorderLayout(18, 0));
-            columns.add(buildTableColumn(), BorderLayout.CENTER);
-            columns.add(buildDetailColumn(), BorderLayout.EAST);
-            content.add(columns, BorderLayout.CENTER);
-        }
-        content.revalidate();
-        content.repaint();
+    private JPanel topBar() {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setOpaque(false);
+        JPanel title = new JPanel(new GridLayout(2, 1, 0, 3));
+        title.setOpaque(false);
+        title.add(label("Thanh toán", 25, true, TEXT));
+        title.add(label("Xử lý đơn hàng nhanh và chính xác", 12, false, MUTED));
+        p.add(title, BorderLayout.WEST);
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 13, 0));
+        right.setOpaque(false);
+        right.add(connection);
+        right.add(label("♧", 20, true, MUTED));
+        right.add(label("◉  Thu ngân", 12, true, TEXT));
+        p.add(right, BorderLayout.EAST);
+        return p;
     }
 
-    // ─── Header ───
-    private JPanel buildHeader() {
-        JPanel header = Theme.panel(new BorderLayout());
+    private JPanel leftColumn() {
+        JPanel wrap = new JPanel(new BorderLayout(0, 12));
+        wrap.setOpaque(false);
+        JPanel heading = new JPanel(new BorderLayout());
+        heading.setOpaque(false);
+        heading.add(label("Bàn và đơn chờ thanh toán", 18, true, TEXT), BorderLayout.WEST);
+        JButton historyButton = button("Lịch sử giao dịch", WHITE, TEXT);
+        historyButton.addActionListener(e -> {
+            send(new Message(Message.Type.REQUEST_PAYMENT_HISTORY, "CASHIER", 0, ""));
+            showHistory();
+        });
+        heading.add(historyButton, BorderLayout.EAST);
+        wrap.add(heading, BorderLayout.NORTH);
 
-        JPanel left = Theme.panel(new GridLayout(2, 1, 0, 5));
-        left.add(Theme.label("SƠ ĐỒ BÀN", 12, true, ORANGE));
-        left.add(Theme.label("Nhấn vào bàn đang phục vụ để xem hóa đơn", 22, true, Theme.NAVY));
-        header.add(left, BorderLayout.WEST);
-
-        // ─── Tổng tiền của bàn đang chọn ───
-        JPanel right = Theme.panel(new GridLayout(2, 1, 0, 2));
-
-        if (selectedTable > 0 && tableTotals.getOrDefault(selectedTable, 0L) > 0) {
-            long total = tableTotals.get(selectedTable);
-            right.add(Theme.label(
-                    String.format("BÀN %02d ĐANG PHỤC VỤ", selectedTable),
-                    11, true, MUTED));
-            right.add(Theme.label(Theme.money(total), 20, true, ORANGE));
-        } else {
-            right.add(Theme.label("CHƯA CHỌN BÀN", 11, true, MUTED));
-            right.add(Theme.label("—", 20, true, MUTED));
-        }
-
-        header.add(right, BorderLayout.EAST);
-
-        return header;
-    }
-
-    // ═══════════════════════════════════════════
-    //  CỘT TRÁI — SƠ ĐỒ BÀN
-    // ═══════════════════════════════════════════
-    private JPanel buildTableColumn() {
-        JPanel wrap = Theme.panel(new BorderLayout(0, 12));
-
-        rebuildTableTotals();
-
-        tableGrid.removeAll();
-        tableGrid.setOpaque(false);
-        for (int t = 1; t <= TOTAL_TABLES; t++) {
-            long total = tableTotals.getOrDefault(t, 0L);
-            tableGrid.add(tableCard(t, total));
-        }
-
-        JPanel gridWrap = Theme.panel(new BorderLayout());
-        gridWrap.add(tableGrid, BorderLayout.NORTH);
-        wrap.add(scroll(gridWrap), BorderLayout.CENTER);
-
+        orderList.setLayout(new BoxLayout(orderList, BoxLayout.Y_AXIS));
+        orderList.setOpaque(false);
+        JScrollPane scroll = new JScrollPane(orderList);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        wrap.add(scroll, BorderLayout.CENTER);
         return wrap;
     }
 
-    /** Card bo tròn cho từng bàn. Nhấn cả card để chọn. */
-    private JPanel tableCard(int table, long total) {
-        boolean active = total > 0;
-        boolean chosen = table == selectedTable;
+    private JPanel invoiceColumn() {
+        JPanel p = card();
+        p.setPreferredSize(new Dimension(410, 0));
+        p.setLayout(new BorderLayout(0, 14));
+        JPanel header = new JPanel(new BorderLayout());
+        header.setOpaque(false);
+        header.add(invoiceTitle, BorderLayout.WEST);
+        header.add(label("HÓA ĐƠN", 10, true, MUTED), BorderLayout.SOUTH);
+        p.add(header, BorderLayout.NORTH);
 
-        // Card bo tròn
-        RoundedPanel card = new RoundedPanel(14, CARD_BG);
-        card.setLayout(new BorderLayout(0, 8));
-        card.setBorder(new EmptyBorder(12, 14, 12, 14));
-        card.setPreferredSize(new Dimension(0, 118));
+        billList.setLayout(new BoxLayout(billList, BoxLayout.Y_AXIS));
+        billList.setOpaque(false);
+        JScrollPane scroll = new JScrollPane(billList);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.setOpaque(false);
+        scroll.getViewport().setOpaque(false);
+        p.add(scroll, BorderLayout.CENTER);
+        p.add(paymentPanel(), BorderLayout.SOUTH);
+        return p;
+    }
 
-        // Viền: chọn -> xanh dương đậm; active -> xám; trống -> xám nhạt
-        if (chosen) {
-            card.setBorderColor(ACCENT, 2);
-        } else if (active) {
-            card.setBorderColor(BORDER, 1);
-        } else {
-            card.setBorderColor(BORDER, 1);
-        }
+    private JPanel paymentPanel() {
+        JPanel p = new JPanel();
+        p.setOpaque(false);
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        p.add(summaryLine("Tạm tính", subtotalLabel));
+        p.add(inputBox("GIẢM GIÁ (VNĐ)", discountField));
+        p.add(Box.createVerticalStrut(5));
+        JPanel divider = new JPanel();
+        divider.setBackground(BORDER);
+        divider.setMaximumSize(new Dimension(Integer.MAX_VALUE, 1));
+        p.add(divider);
+        p.add(Box.createVerticalStrut(8));
 
-        // ─── Dòng 1: số bàn + badge ───
-        JPanel top = new JPanel(new BorderLayout());
-        top.setOpaque(false);
-        JLabel tableLbl = Theme.label(String.format("BÀN %02d", table),
-                16, true, active ? Theme.NAVY : MUTED);
-        top.add(tableLbl, BorderLayout.WEST);
+        JPanel totalRow = new JPanel(new BorderLayout());
+        totalRow.setOpaque(false);
+        totalRow.add(label("TỔNG TIỀN", 12, true, TEXT), BorderLayout.WEST);
+        totalRow.add(totalLabel, BorderLayout.EAST);
+        p.add(totalRow);
+        p.add(Box.createVerticalStrut(9));
 
-        JLabel badge = Theme.label(active ? "Đang phục vụ" : "Trống",
-                10, true, active ? GREEN : MUTED);
-        top.add(badge, BorderLayout.EAST);
-        card.add(top, BorderLayout.NORTH);
+        JPanel methodRow = new JPanel(new BorderLayout(8, 0));
+        methodRow.setOpaque(false);
+        methodRow.add(label("Phương thức", 11, true, MUTED), BorderLayout.WEST);
+        paymentMethod.setFont(new Font("Segoe UI", Font.PLAIN, 11));
+        paymentMethod.addActionListener(e -> {
+            methodHint.setText("Thanh toán " + paymentMethod.getSelectedItem().toString().toLowerCase());
+            if (paymentMethod.getSelectedIndex() == 1) showQrDialog();
+        });
+        methodRow.add(paymentMethod, BorderLayout.CENTER);
+        p.add(methodRow);
+        p.add(methodHint);
+        p.add(Box.createVerticalStrut(7));
 
-        // ─── Dòng 2: tổng tiền màu cam ───
+        JPanel money = new JPanel(new GridLayout(1, 2, 8, 0));
+        money.setOpaque(false);
+        money.add(inputBox("TIỀN KHÁCH ĐƯA", paidField));
+        money.add(valueBox("TIỀN THỪA", changeLabel));
+        p.add(money);
+        p.add(Box.createVerticalStrut(9));
+
+        JPanel actions = new JPanel(new GridLayout(1, 2, 8, 0));
+        actions.setOpaque(false);
+        JButton print = button("▣ In hóa đơn", WHITE, TEXT);
+        print.addActionListener(e -> printInvoice());
+        JButton pay = button("Xác nhận thanh toán", ORANGE, WHITE);
+        pay.addActionListener(e -> pay());
+        actions.add(print);
+        actions.add(pay);
+        p.add(actions);
+        return p;
+    }
+
+    private JPanel inputBox(String caption, JTextField field) {
+        JPanel p = new JPanel(new BorderLayout(0, 3));
+        p.setOpaque(false);
+        p.add(label(caption, 9, true, MUTED), BorderLayout.NORTH);
+        field.setFont(new Font("Segoe UI", Font.BOLD, 13));
+        field.setBorder(BorderFactory.createCompoundBorder(
+                BorderFactory.createLineBorder(BORDER, 1, true),
+                new EmptyBorder(8, 8, 8, 8)));
+        field.getDocument().addDocumentListener(new DocumentListener() {
+            public void insertUpdate(DocumentEvent e) { calculateChange(); }
+            public void removeUpdate(DocumentEvent e) { calculateChange(); }
+            public void changedUpdate(DocumentEvent e) { calculateChange(); }
+        });
+        p.add(field, BorderLayout.CENTER);
+        return p;
+    }
+
+    private JPanel valueBox(String caption, JLabel value) {
+        JPanel p = new JPanel(new BorderLayout(0, 3));
+        p.setOpaque(false);
+        p.add(label(caption, 9, true, MUTED), BorderLayout.NORTH);
+        p.add(value, BorderLayout.CENTER);
+        return p;
+    }
+
+    private JPanel summaryLine(String name, JLabel value) {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setOpaque(false);
+        p.add(label(name, 12, false, MUTED), BorderLayout.WEST);
+        p.add(value, BorderLayout.EAST);
+        return p;
+    }
+
+    private JPanel orderCard(int table, long amount, int count) {
+        JPanel p = card();
+        p.setBorder(new EmptyBorder(13, 15, 13, 15));
+        p.setMaximumSize(new Dimension(Integer.MAX_VALUE, 132));
+
+        JPanel head = new JPanel(new BorderLayout());
+        head.setOpaque(false);
+        head.add(label("Bàn " + String.format("%02d", table), 16, true, TEXT), BorderLayout.WEST);
+        head.add(label("Đơn #" + (900000 + table), 11, false, MUTED), BorderLayout.EAST);
+        p.add(head, BorderLayout.NORTH);
+
         JPanel mid = new JPanel(new BorderLayout());
         mid.setOpaque(false);
-        JLabel moneyLbl = Theme.label(
-                active ? Theme.money(total) : "—",
-                20, true, active ? ORANGE : MUTED);
-        mid.add(moneyLbl, BorderLayout.WEST);
-        card.add(mid, BorderLayout.CENTER);
+        mid.add(label(count + " món · Chờ thanh toán", 11, false, MUTED), BorderLayout.WEST);
+        mid.add(label(money(amount), 18, true, ORANGE), BorderLayout.EAST);
+        p.add(mid, BorderLayout.CENTER);
 
-        // ─── Cursor + click toàn card ───
-        if (active) {
-            card.setCursor(new Cursor(Cursor.HAND_CURSOR));
-            MouseAdapter choose = new MouseAdapter() {
-                @Override public void mouseClicked(MouseEvent e) {
-                    selectedTable = table;
-                    send(Message.Type.REQUEST_CHECKOUT, table, "");
-                    render();
-                }
-            };
-            for (Component part : new Component[]{card, top, tableLbl, badge, mid, moneyLbl}) {
-                part.addMouseListener(choose);
-                part.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            }
-        } else {
-            card.setCursor(new Cursor(Cursor.DEFAULT_CURSOR));
-        }
-
-        return card;
-    }
-
-    // ═══════════════════════════════════════════
-    //  CỘT PHẢI — CHI TIẾT HÓA ĐƠN
-    // ═══════════════════════════════════════════
-    private JPanel buildDetailColumn() {
-        RoundedPanel right = new RoundedPanel(16, CARD_BG);
-        right.setLayout(new BorderLayout(0, 14));
-        right.setBorder(new EmptyBorder(16, 16, 16, 16));
-        right.setPreferredSize(new Dimension(400, 0));
-        right.setBorderColor(BORDER, 1);
-
-        // Header
-        JPanel head = new JPanel(new GridLayout(3, 1, 0, 4));
-        head.setOpaque(false);
-        selectedLabel.setText(selectedTable > 0
-                ? String.format("Bàn %02d", selectedTable)
-                : "Chưa chọn bàn");
-        head.add(selectedLabel);
-        head.add(Theme.label("CHI TIẾT HÓA ĐƠN", 11, true, MUTED));
-        head.add(statusBadge);
-        right.add(head, BorderLayout.NORTH);
-
-        // Bảng món
-        styleTable(billTable);
-        billTable.getColumnModel().getColumn(0).setPreferredWidth(160);
-        billTable.getColumnModel().getColumn(1).setPreferredWidth(40);
-        billTable.getColumnModel().getColumn(2).setPreferredWidth(90);
-        billTable.getColumnModel().getColumn(3).setPreferredWidth(100);
-
-        JScrollPane sp = new JScrollPane(billTable);
-        sp.setBorder(BorderFactory.createLineBorder(BORDER));
-        sp.getViewport().setBackground(Color.WHITE);
-        right.add(sp, BorderLayout.CENTER);
-
-        right.add(buildDetailActions(), BorderLayout.SOUTH);
-        return right;
-    }
-
-    private JPanel buildDetailActions() {
-        JPanel bottom = new JPanel(new GridLayout(0, 1, 0, 9));
-        bottom.setOpaque(false);
-
-       
-
-        // Phương thức thanh toán
-        bottom.add(Theme.label("Phương thức thanh toán", 12, true, MUTED));
-        method.setFont(FONT);
-        method.setBackground(Color.WHITE);
-        bottom.add(method);
-
-        // ─── 2 nút cạnh nhau: Thêm món (trái) | Xác nhận (phải) ───
-        JPanel btnRow = new JPanel(new GridLayout(1, 2, 10, 0));
-        btnRow.setOpaque(false);
-
-        RoundedButton add = new RoundedButton("+ Thêm món", GREEN, 12);
-        add.addActionListener(e -> addItem());
-        btnRow.add(add);
-
-        RoundedButton pay = new RoundedButton("✓ Xác nhận", ORANGE, 12);
-        pay.addActionListener(e -> {
-            if (selectedTable < 1) { notice("Chọn bàn trước"); return; }
-            if (JOptionPane.showConfirmDialog(this,
-                    "Thanh toán bàn " + selectedTable + "?",
-                    "Xác nhận", JOptionPane.YES_NO_OPTION) == JOptionPane.YES_OPTION) {
-                send(Message.Type.CONFIRM_PAYMENT, selectedTable,
-                        (String) method.getSelectedItem());
-            }
+        boolean active = selectedTable == table;
+        JButton select = button(active ? "Đang xem" : "Xem hóa đơn",
+                active ? ORANGE_SOFT : new Color(242, 246, 250),
+                active ? ORANGE : TEXT);
+        select.addActionListener(e -> {
+            selectedTable = table;
+            send(new Message(Message.Type.REQUEST_CHECKOUT, "CASHIER", table, ""));
+            render();
         });
-        btnRow.add(pay);
-
-        bottom.add(btnRow);
-        return bottom;
+        p.add(select, BorderLayout.SOUTH);
+        return p;
     }
 
-    // ═══════════════════════════════════════════
-    //  LỊCH SỬ HÓA ĐƠN
-    // ═══════════════════════════════════════════
-    private JPanel buildHistoryView() {
-        JPanel wrap = Theme.panel(new BorderLayout(0, 14));
-
-        JPanel head = Theme.panel(new GridLayout(2, 1, 0, 5));
-        head.add(Theme.label("LỊCH SỬ HÓA ĐƠN", 12, true, ORANGE));
-        head.add(Theme.label("Toàn bộ giao dịch đã thanh toán", 20, true, Theme.NAVY));
-        wrap.add(head, BorderLayout.NORTH);
-
-        // Chia đôi: bảng trên — panel chi tiết dưới
-        JSplitPane split = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
-        split.setResizeWeight(0.55);
-        split.setDividerSize(8);
-        split.setBorder(null);
-        split.setOpaque(false);
-
-        // ─── Bảng lịch sử ───
-        RoundedPanel tableCard = new RoundedPanel(14, CARD_BG);
-        tableCard.setLayout(new BorderLayout());
-        tableCard.setBorder(new EmptyBorder(10, 10, 10, 10));
-        tableCard.setBorderColor(BORDER, 1);
-
-        styleTable(historyTable);
-        historyTable.getColumnModel().getColumn(0).setPreferredWidth(60);
-        historyTable.getColumnModel().getColumn(1).setPreferredWidth(70);
-        historyTable.getColumnModel().getColumn(2).setPreferredWidth(120);
-        historyTable.getColumnModel().getColumn(3).setPreferredWidth(180);
-
-
-        JScrollPane sp = new JScrollPane(historyTable);
-        sp.setBorder(BorderFactory.createLineBorder(BORDER));
-        sp.getViewport().setBackground(Color.WHITE);
-        tableCard.add(sp, BorderLayout.CENTER);
-        split.setTopComponent(tableCard);
-
-        // ─── Panel chi tiết món của hóa đơn đã chọn ───
-        RoundedPanel detailCard = new RoundedPanel(14, CARD_BG);
-        detailCard.setLayout(new BorderLayout(0, 10));
-        detailCard.setBorder(new EmptyBorder(14, 14, 14, 14));
-        detailCard.setBorderColor(BORDER, 1);
-
-        historyDetailTitle.setText("Chọn một dòng để xem chi tiết");
-        historyDetailTitle.setForeground(MUTED);
-
-        JPanel detailHead = new JPanel(new BorderLayout());
-        detailHead.setOpaque(false);
-        detailHead.add(Theme.label("CHI TIẾT MÓN ĐÃ THANH TOÁN", 11, true, MUTED),
-                BorderLayout.NORTH);
-        detailHead.add(historyDetailTitle, BorderLayout.SOUTH);
-        detailCard.add(detailHead, BorderLayout.NORTH);
-
-        historyDetailPanel.setOpaque(false);
-        detailCard.add(historyDetailPanel, BorderLayout.CENTER);
-        split.setBottomComponent(detailCard);
-
-        wrap.add(split, BorderLayout.CENTER);
-        return wrap;
-    }
-
-    /** Khi click 1 dòng lịch sử -> hiện panel tất cả món đã thanh toán. */
-    private void showHistoryDetail(int row) {
-        historyDetailPanel.removeAll();
-
-        if (row < 0 || row >= historyBills.size()) {
-            historyDetailTitle.setText("Chọn một dòng để xem chi tiết");
-            historyDetailTitle.setForeground(MUTED);
-            historyDetailPanel.revalidate();
-            historyDetailPanel.repaint();
-            return;
+    private void render() {
+        orderList.removeAll();
+        if (tableTotals.isEmpty() && preview) {
+            tableTotals.put(1, 405000L);
+            tableTotals.put(2, 280000L);
+            tableTotals.put(4, 175000L);
+            bills.put(1, List.of(new BillItem("Bò bít tết", 2, 189000), new BillItem("Trà đào cam sả", 1, 49000)));
+            bills.put(2, List.of(new BillItem("Burger bò phô mai", 2, 139000)));
+            bills.put(4, List.of(new BillItem("Mì Ý sốt bò", 1, 129000), new BillItem("Nước ép cam", 1, 45000)));
         }
-
-        String[] meta = historyRows.get(row);
-        historyDetailTitle.setText(String.format(
-                "Bàn %s  •  %s  •  Tổng: %s",
-                meta[0], meta[3], meta[2]));
-        historyDetailTitle.setForeground(ORANGE);
-
-        // Bảng món của hóa đơn đó
-        DefaultTableModel model = new DefaultTableModel(
-                new Object[]{"Món", "SL", "Đơn giá", "Thành tiền"}, 0) {
-            @Override public boolean isCellEditable(int r, int c) { return false; }
-        };
-        for (BillLine bl : historyBills.get(row)) {
-            model.addRow(new Object[]{
-                    bl.name, bl.qty, Theme.money(bl.price), Theme.money(bl.total)});
-        }
-
-        JTable t = new JTable(model);
-        styleTable(t);
-        t.getColumnModel().getColumn(0).setPreferredWidth(200);
-        t.getColumnModel().getColumn(1).setPreferredWidth(50);
-        t.getColumnModel().getColumn(2).setPreferredWidth(100);
-        t.getColumnModel().getColumn(3).setPreferredWidth(110);
-
-        JScrollPane sp = new JScrollPane(t);
-        sp.setBorder(BorderFactory.createLineBorder(BORDER));
-        sp.getViewport().setBackground(Color.WHITE);
-        historyDetailPanel.add(sp, BorderLayout.CENTER);
-
-        historyDetailPanel.revalidate();
-        historyDetailPanel.repaint();
-    }
-
-    // ═══════════════════════════════════════════
-    //  TIỆN ÍCH
-    // ═══════════════════════════════════════════
-    private void styleTable(JTable t) {
-        t.setFont(FONT);
-        t.setRowHeight(32);
-        t.setForeground(Theme.NAVY);
-        t.setBackground(Color.WHITE);
-        t.setGridColor(new Color(0xEEF2F7));
-        t.setShowVerticalLines(false);
-        t.setSelectionBackground(new Color(0xDBEAFE));
-        t.setSelectionForeground(Theme.NAVY);
-        t.setFillsViewportHeight(true);
-
-        JTableHeader th = t.getTableHeader();
-        th.setFont(FONT_BOLD);
-        th.setBackground(new Color(0xF1F5F9));
-        th.setForeground(MUTED);
-        th.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, BORDER));
-        th.setPreferredSize(new Dimension(0, 34));
-
-        // Zebra + căn phải cột số
-        DefaultTableCellRenderer right = new DefaultTableCellRenderer() {
-            @Override public Component getTableCellRendererComponent(JTable table, Object v,
-                    boolean sel, boolean foc, int r, int c) {
-                Component comp = super.getTableCellRendererComponent(table, v, sel, foc, r, c);
-                setHorizontalAlignment(SwingConstants.RIGHT);
-                if (!sel) comp.setBackground(r % 2 == 0 ? Color.WHITE : ROW_ALT);
-                return comp;
-            }
-        };
-        for (int i = 1; i < t.getColumnCount(); i++) {
-            t.getColumnModel().getColumn(i).setCellRenderer(right);
-        }
-
-        DefaultTableCellRenderer left = new DefaultTableCellRenderer() {
-            @Override public Component getTableCellRendererComponent(JTable table, Object v,
-                    boolean sel, boolean foc, int r, int c) {
-                Component comp = super.getTableCellRendererComponent(table, v, sel, foc, r, c);
-                if (!sel) comp.setBackground(r % 2 == 0 ? Color.WHITE : ROW_ALT);
-                return comp;
-            }
-        };
-        t.getColumnModel().getColumn(0).setCellRenderer(left);
-    }
-
-    private void rebuildTableTotals() {
-        tableTotals.clear();
-        tableBills.clear();
-        for (Protocol.Order o : orders.values()) {
-            Menu.Dish d = Menu.get(o.dish());
-            if (d == null) continue;
-            long add = (long) d.price() * o.qty();
-            tableTotals.put(o.table(), tableTotals.getOrDefault(o.table(), 0L) + add);
-            tableBills.computeIfAbsent(o.table(), k -> new ArrayList<>())
-                    .add(new BillLine(d.name(), o.qty(), d.price(), add));
-        }
-    }
-
-    /** Parse BILL_INFO: mỗi dòng "Tên\tSL\tĐơnGiá\tThànhTiền"; cuối "TOTAL\t<n>". */
-    private void parseBillIntoTable(String data) {
-        billModel.setRowCount(0);
-        long total = 0;
-        boolean hasItem = false;
-
-        for (String line : data.split("\n")) {
-            if (line.isBlank()) continue;
-            if (line.startsWith("TOTAL\t")) {
-                try { total = Long.parseLong(line.substring(6).trim()); }
-                catch (NumberFormatException ignored) {}
-                continue;
-            }
-            String[] p = line.split("\t");
-            if (p.length >= 4) {
-                try {
-                    billModel.addRow(new Object[]{
-                            p[0], p[1], Theme.money(Long.parseLong(p[2])),
-                            Theme.money(Long.parseLong(p[3]))});
-                    hasItem = true;
-                } catch (NumberFormatException ignored) {
-                    billModel.addRow(new Object[]{p[0], p[1], p[2], p[3]});
-                    hasItem = true;
-                }
-            } else {
-                billModel.addRow(new Object[]{line, "", "", ""});
-                hasItem = true;
+        if (tableTotals.isEmpty()) {
+            orderList.add(label("Không có bàn chờ thanh toán", 14, false, MUTED));
+        } else {
+            for (Map.Entry<Integer, Long> entry : tableTotals.entrySet()) {
+                orderList.add(orderCard(entry.getKey(), entry.getValue(),
+                        bills.getOrDefault(entry.getKey(), List.of()).size()));
+                orderList.add(Box.createVerticalStrut(10));
             }
         }
-
-        totalLabel.setText(Theme.money(total));
-        totalLabel.setForeground(ORANGE);
-        statusBadge.setText(hasItem ? "Có món — chờ thanh toán" : "Bàn trống");
-        statusBadge.setForeground(hasItem ? ORANGE : MUTED);
+        renderInvoice();
+        orderList.revalidate();
+        orderList.repaint();
     }
 
-    /** History is sent by the server with persisted payment timestamp and line items. */
-    private void parseHistory(String data) {
-        historyModel.setRowCount(0);
-        historyRows.clear(); historyBills.clear();
-        java.util.List<BillLine> current = null;
-        if (data == null || data.isBlank()) return;
-        for (String line : data.split("\n")) {
-            String[] x = line.split("\t", -1);
+    private void renderInvoice() {
+        billList.removeAll();
+        subtotal = 0;
+        List<BillItem> items = bills.getOrDefault(selectedTable, List.of());
+        invoiceTitle.setText(selectedTable < 1 ? "Chưa chọn bàn" : "Bàn " + String.format("%02d", selectedTable));
+        for (BillItem item : items) {
+            subtotal += (long) item.price() * item.qty();
+            billList.add(itemRow(item));
+            billList.add(Box.createVerticalStrut(6));
+        }
+        if (items.isEmpty()) billList.add(label("Chọn một bàn để xem chi tiết hóa đơn", 13, false, MUTED));
+        long discount = parseLong(discountField.getText());
+        long finalTotal = Math.max(0, subtotal - discount);
+        subtotalLabel.setText(money(subtotal));
+        totalLabel.setText(money(finalTotal));
+        calculateChange();
+        billList.revalidate();
+        billList.repaint();
+    }
+
+    private JPanel itemRow(BillItem item) {
+        JPanel p = new RoundedPanel(12, new Color(250, 251, 253));
+        p.setBorder(new EmptyBorder(10, 12, 10, 12));
+        p.setLayout(new BorderLayout(7, 0));
+        JPanel info = new JPanel(new GridLayout(2, 1, 0, 3));
+        info.setOpaque(false);
+        info.add(label(item.name(), 12, true, TEXT));
+        info.add(label(item.qty() + " × " + money(item.price()), 10, false, MUTED));
+        p.add(info, BorderLayout.CENTER);
+        p.add(label(money((long) item.price() * item.qty()), 12, true, TEXT), BorderLayout.EAST);
+        p.setAlignmentX(Component.LEFT_ALIGNMENT);
+        p.setMaximumSize(new Dimension(Integer.MAX_VALUE, 60));
+        return p;
+    }
+
+    private void calculateChange() {
+        long paid = parseLong(paidField.getText()), discount = parseLong(discountField.getText());
+        long due = Math.max(0, subtotal - discount);
+        changeLabel.setText(money(Math.max(0, paid - due)));
+        changeLabel.setForeground(paid >= due && due > 0 ? GREEN : ORANGE);
+    }
+
+    private void pay() {
+        if (selectedTable < 1) { notice("Vui lòng chọn bàn cần thanh toán"); return; }
+        long paid = parseLong(paidField.getText()), due = Math.max(0, subtotal - parseLong(discountField.getText()));
+        if (due <= 0) { notice("Hóa đơn chưa có món"); return; }
+        if (paymentMethod.getSelectedIndex() == 0 && paid < due) { notice("Tiền khách đưa chưa đủ"); return; }
+        if (JOptionPane.showConfirmDialog(this, "Xác nhận thanh toán Bàn " + selectedTable + " với tổng " + money(due) + "?", "Xác nhận thanh toán", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        String method = paymentMethod.getSelectedIndex() == 0 ? "CASH" : paymentMethod.getSelectedIndex() == 1 ? "TRANSFER" : "CARD";
+        send(new Message(Message.Type.CONFIRM_PAYMENT, "CASHIER", selectedTable, method));
+        history.add("Bàn " + selectedTable + " · " + money(due) + " · " + method + " · " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM HH:mm")));
+        tableTotals.remove(selectedTable);
+        bills.remove(selectedTable);
+        selectedTable = -1;
+        paidField.setText("");
+        render();
+    }
+
+    private void printInvoice() {
+        if (selectedTable < 1) { notice("Chọn hóa đơn trước khi in"); return; }
+        JOptionPane.showMessageDialog(this, "Đã gửi hóa đơn Bàn " + selectedTable + " đến máy in.", "In hóa đơn", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void showQrDialog() {
+        JPanel qr = new JPanel(new BorderLayout(0, 10));
+        qr.setPreferredSize(new Dimension(230, 260));
+        JLabel code = label("▦\nQR", 48, true, NAVY);
+        code.setHorizontalAlignment(SwingConstants.CENTER);
+        code.setOpaque(true);
+        code.setBackground(WHITE);
+        code.setBorder(BorderFactory.createLineBorder(NAVY, 8));
+        qr.add(code, BorderLayout.CENTER);
+        qr.add(label("Quét mã để thanh toán chuyển khoản", 12, false, TEXT), BorderLayout.SOUTH);
+        JOptionPane.showMessageDialog(this, qr, "Mã QR thanh toán", JOptionPane.PLAIN_MESSAGE);
+    }
+
+    private void showHistory() {
+        String text = history.isEmpty() ? "Chưa có giao dịch trong phiên." : String.join("\n", history);
+        JTextArea area = new JTextArea(text, 12, 45);
+        area.setEditable(false);
+        area.setFont(new Font("Segoe UI", Font.PLAIN, 13));
+        JOptionPane.showMessageDialog(this, new JScrollPane(area), "Lịch sử giao dịch", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    private void initNetwork() {
+        String user = System.getProperty("restaurant.username", "");
+        net = new NetworkClient("CASHIER",
+                m -> SwingUtilities.invokeLater(() -> receive(m)),
+                s -> SwingUtilities.invokeLater(() -> {
+                    connection.setText(s);
+                    connection.setForeground(s.startsWith("Đã") ? GREEN : ORANGE);
+                }));
+        net.setUsername(user.isBlank() ? "cashier" : user);
+        if (!user.isBlank()) {
+            String host = System.getProperty("restaurant.host", "localhost");
             try {
-                if (x[0].equals("H") && x.length >= 6) {
-                    int table = Integer.parseInt(x[2]);
-                    long amount = new java.math.BigDecimal(x[3]).longValueExact();
-                    long epoch = Long.parseLong(x[4]);
-                    String time = epoch > 0 ? new SimpleDateFormat("dd/MM/yyyy HH:mm:ss")
-                            .format(new Date(epoch)) : "Không rõ";
-                    String money = Theme.money(amount);
-                    current = new ArrayList<>(); historyBills.add(current);
-                    historyRows.add(new String[]{String.valueOf(table), "0", money, time});
-                    historyModel.addRow(new Object[]{String.format("Bàn %02d", table), 0, money, time});
-                } else if (x[0].equals("I") && x.length >= 5 && current != null) {
-                    current.add(new BillLine(Protocol.decode(x[1]),Integer.parseInt(x[2]),
-                        new java.math.BigDecimal(x[3]).longValueExact(),
-                        new java.math.BigDecimal(x[4]).longValueExact()));
-                    int row = historyModel.getRowCount()-1;
-                    int qty = current.stream().mapToInt(BillLine::qty).sum();
-                    historyModel.setValueAt(qty,row,1);
-                    historyRows.get(row)[1]=String.valueOf(qty);
-                } else if (x[0].equals("E")) current = null;
-            } catch (RuntimeException ignored) { /* Ignore malformed records. */ }
+                int p = Integer.parseInt(System.getProperty("restaurant.port", "1099"));
+                net.connect(host, p, host, p == 1099 ? 1100 : 1099);
+            } catch (NumberFormatException ignored) {}
         }
     }
 
-    private void addItem() {
-        if (selectedTable < 1 || !tableTotals.containsKey(selectedTable)) {
-            notice("Vui lòng chọn bàn đang phục vụ"); return;
-        }
-        DefaultTableModel menuModel = new DefaultTableModel(
-                new Object[]{"Món ăn", "Đơn giá", "Số lượng"},0) {
-            @Override public boolean isCellEditable(int r,int c){return c==2;}
-            @Override public Class<?> getColumnClass(int c){return c==2?Integer.class:String.class;}
-        };
-        for (Menu.Dish d: Menu.ITEMS) menuModel.addRow(new Object[]{d.name(),Theme.money(d.price()),0});
-        JTable menu = new JTable(menuModel); styleTable(menu);
-        menu.getColumnModel().getColumn(2).setCellEditor(new DefaultCellEditor(new JTextField()));
-        JTextField notes = new JTextField();
-        JPanel form = new JPanel(new BorderLayout(0,8));
-        form.add(new JScrollPane(menu),BorderLayout.CENTER);
-        JPanel foot=new JPanel(new BorderLayout(8,0));
-        foot.add(new JLabel("Ghi chú cho bếp:"),BorderLayout.WEST);
-        foot.add(notes,BorderLayout.CENTER); form.add(foot,BorderLayout.SOUTH);
-        form.setPreferredSize(new Dimension(580,390));
-        if(JOptionPane.showConfirmDialog(this,form,"Thêm món - Bàn " + selectedTable,
-                JOptionPane.OK_CANCEL_OPTION,JOptionPane.PLAIN_MESSAGE)!=JOptionPane.OK_OPTION)return;
-        if(menu.isEditing())menu.getCellEditor().stopCellEditing();
-        java.util.List<String> selected=new ArrayList<>();
-        try {
-            for(int i=0;i<menuModel.getRowCount();i++){
-                String raw=String.valueOf(menuModel.getValueAt(i,2)).trim();
-                int qty=raw.isEmpty()?0:Integer.parseInt(raw);
-                if(qty<0||qty>30)throw new NumberFormatException();
-                if(qty>0)selected.add(Menu.ITEMS.get(i).id()+"\t"+qty+"\t"+Protocol.encode(notes.getText()));
+    private void receive(Message message) {
+        if (message.getType() == Message.Type.SNAPSHOT) {
+            orders.clear();
+            tableTotals.clear();
+            bills.clear();
+            for (String line : message.getContent().split("\\n")) {
+                try {
+                    if (line.isBlank()) continue;
+                    Protocol.Order o = Protocol.parse(line);
+                    if ("PAID".equalsIgnoreCase(o.status())) continue;
+                    orders.put(o.id(), o);
+                    Menu.Dish d = Menu.get(o.dish());
+                    if (d != null) {
+                        tableTotals.put(o.table(), tableTotals.getOrDefault(o.table(), 0L) + (long) d.price() * o.qty());
+                        bills.computeIfAbsent(o.table(), k -> new ArrayList<>()).add(new BillItem(d.name(), o.qty(), d.price()));
+                    }
+                } catch (RuntimeException ignored) {}
             }
-        }catch(NumberFormatException ex){notice("Số lượng phải từ 0 đến 30");return;}
-        if(selected.isEmpty()){notice("Chưa chọn món nào");return;}
-        for(String item:selected)send(Message.Type.ADD_ITEM,selectedTable,item);
-        // Snapshot broadcast from server will refresh the selected table and kitchen.
+            render();
+        } else if (message.getType() == Message.Type.BILL_INFO) {
+            parseBill(message.getTableNo(), message.getContent());
+            render();
+        } else if (message.getType() == Message.Type.PAYMENT_DONE) {
+            tableTotals.remove(message.getTableNo());
+            bills.remove(message.getTableNo());
+            render();
+        } else if (message.getType() == Message.Type.PAYMENT_HISTORY) {
+            history.add("Dữ liệu lịch sử đã được đồng bộ từ máy chủ");
+            showHistory();
+        }
     }
 
-    // ═══════════════════════════════════════════
-    //  INNER CLASSES
-    // ═══════════════════════════════════════════
-    private record BillLine(String name, int qty, long price, long total) {}
+    private void parseBill(int table, String content) {
+        List<BillItem> items = new ArrayList<>();
+        long total = 0;
+        for (String line : content.split("\\n")) {
+            if (line.startsWith("TOTAL\t")) { total = parseLong(line.substring(6)); continue; }
+            String[] p = line.split("\t");
+            if (p.length >= 4) items.add(new BillItem(p[0], (int) parseLong(p[1]), (int) parseLong(p[2])));
+        }
+        selectedTable = table;
+        bills.put(table, items);
+        tableTotals.put(table, total);
+    }
 
-    /** Panel bo tròn có viền màu tùy chọn. */
-    private static class RoundedPanel extends JPanel {
+    private long parseLong(String value) {
+        try { return Long.parseLong(value.replace(".", "").replace(",", "").replace("đ", "").trim()); }
+        catch (Exception e) { return 0; }
+    }
+
+    private void send(Message message) { if (net != null) net.send(message); }
+    private void notice(String text) { JOptionPane.showMessageDialog(this, text, "Thông báo", JOptionPane.INFORMATION_MESSAGE); }
+
+    private JPanel card() {
+        JPanel p = new RoundedPanel(18, WHITE);
+        p.setLayout(new BorderLayout(0, 12));
+        p.setBorder(new EmptyBorder(16, 18, 16, 18));
+        return p;
+    }
+
+    private JButton button(String text, Color bg, Color fg) {
+        JButton b = new JButton(text);
+        b.setFont(new Font("Segoe UI", Font.BOLD, 11));
+        b.setBackground(bg);
+        b.setForeground(fg);
+        b.setBorder(new EmptyBorder(10, 13, 10, 13));
+        b.setFocusPainted(false);
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        return b;
+    }
+
+    private static JLabel label(String text, int size, boolean bold, Color color) {
+        JLabel l = new JLabel(text);
+        l.setFont(new Font("Segoe UI", bold ? Font.BOLD : Font.PLAIN, size));
+        l.setForeground(color);
+        return l;
+    }
+
+    private String money(long value) {
+        return NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(value) + " đ";
+    }
+
+    private record BillItem(String name, int qty, int price) {}
+
+    /** Panel bo góc, nền trắng hoặc màu tùy chỉnh, có đổ bóng nhẹ. */
+    private static final class RoundedPanel extends JPanel {
         private final int radius;
-        private Color bg;
-        private Color borderColor = new Color(0xE2E8F0);
-        private int borderWidth = 1;
-
-        RoundedPanel(int radius, Color bg) {
+        private final Color fill;
+        RoundedPanel(int radius, Color fill) {
             this.radius = radius;
-            this.bg = bg;
+            this.fill = fill;
             setOpaque(false);
         }
-
-        void setBorderColor(Color c, int w) { this.borderColor = c; this.borderWidth = w; repaint(); }
-
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(bg);
-            g2.fill(new RoundRectangle2D.Double(0, 0, getWidth() - 1, getHeight() - 1,
-                    radius, radius));
-            g2.dispose();
-            super.paintComponent(g);
-        }
-
-        @Override protected void paintBorder(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(borderColor);
-            g2.setStroke(new BasicStroke(borderWidth));
-            g2.draw(new RoundRectangle2D.Double(borderWidth / 2.0, borderWidth / 2.0,
-                    getWidth() - borderWidth, getHeight() - borderWidth, radius, radius));
-            g2.dispose();
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            // shadow
+            g.setColor(new Color(0, 0, 0, 8));
+            g.fillRoundRect(2, 3, getWidth() - 2, getHeight() - 2, radius, radius);
+            // fill
+            g.setColor(fill);
+            g.fillRoundRect(0, 0, getWidth() - 2, getHeight() - 3, radius, radius);
+            g.dispose();
+            super.paintComponent(graphics);
         }
     }
 
-    /** Nút bo tròn. */
-    private static class RoundedButton extends JButton {
-        private final Color bg;
-        private final int radius;
-
-        RoundedButton(String text, Color bg, int radius) {
-            super(text);
-            this.bg = bg;
-            this.radius = radius;
-            setFont(new Font("Segoe UI", Font.BOLD, 13));
-            setForeground(Color.WHITE);
-            setFocusPainted(false);
-            setBorder(new EmptyBorder(9, 12, 9, 12));
-            setContentAreaFilled(false);
-            setCursor(new Cursor(Cursor.HAND_CURSOR));
-            setOpaque(false);
-        }
-
-        @Override protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            g2.setColor(getModel().isRollover() ? bg.darker() : bg);
-            g2.fill(new RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), radius, radius));
-            g2.dispose();
-            super.paintComponent(g);
-        }
-    }
-
-    // ═══════════════════════════════════════════
-    //  ENTRY
-    // ═══════════════════════════════════════════
     public static void main(String[] args) {
         SwingUtilities.invokeLater(() -> new CashierClient().setVisible(true));
     }

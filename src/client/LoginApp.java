@@ -4,7 +4,7 @@ import database.DatabaseConnection;
 
 import javax.swing.*;
 import javax.swing.border.EmptyBorder;
-import javax.swing.border.LineBorder;
+import javax.swing.border.AbstractBorder;
 import java.awt.*;
 import java.awt.event.*;
 import java.security.MessageDigest;
@@ -18,26 +18,25 @@ import javax.crypto.spec.PBEKeySpec;
 public class LoginApp extends JFrame {
 
     // =====================================================
-    // COLOR PALETTE - Aura Dining PREMIUM
+    // COLOR PALETTE - Modern Restaurant POS
     // =====================================================
 
-    private static final Color BACKGROUND = new Color(244, 241, 235);
-    private static final Color CREAM = new Color(250, 248, 244);
+    private static final Color BACKGROUND = new Color(246, 248, 246);
+    private static final Color CREAM = new Color(252, 253, 252);
     private static final Color WHITE = Color.WHITE;
 
-    private static final Color DARK = new Color(thirty(), 33, 32);
-    private static final Color DARK_LIGHT = new Color(48, 51, 48);
+    private static final Color EMERALD = new Color(22, 114, 83);
+    private static final Color EMERALD_DARK = new Color(14, 79, 59);
+    private static final Color DARK_LIGHT = new Color(27, 78, 61);
 
-    private static final Color GOLD = new Color(190, 155, 94);
-    private static final Color GOLD_LIGHT = new Color(218, 190, 143);
+    private static final Color ORANGE = new Color(235, 128, 53);
+    private static final Color ORANGE_LIGHT = new Color(255, 224, 202);
 
-    private static final Color TEXT = new Color(39, 40, 37);
-    private static final Color SUBTEXT = new Color(133, 132, 124);
-    private static final Color BORDER = new Color(226, 222, 213);
+    private static final Color TEXT = new Color(27, 45, 37);
+    private static final Color SUBTEXT = new Color(105, 122, 113);
+    private static final Color BORDER = new Color(220, 231, 224);
 
     private static final Font FONT = new Font("Segoe UI", Font.PLAIN, 13);
-    private static final Font FONT_BOLD = new Font("Segoe UI", Font.BOLD, 13);
-
     // =====================================================
     // COMPONENTS
     // =====================================================
@@ -55,7 +54,7 @@ public class LoginApp extends JFrame {
     // =====================================================
 
     public LoginApp() {
-        super("Aura Dining | Restaurant Management");
+        super("RestaurantSystem | Quản lý nhà hàng");
 
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
         setSize(1100, 740);
@@ -78,12 +77,9 @@ public class LoginApp extends JFrame {
         main.setBackground(BACKGROUND);
         main.setBorder(new EmptyBorder(30, 35, 30, 35));
 
-        JPanel card = new JPanel(new GridLayout(1, 2));
+        RoundedPanel card = new RoundedPanel(28, WHITE);
+        card.setLayout(new GridLayout(1, 2));
         card.setPreferredSize(new Dimension(990, 620));
-        card.setBackground(WHITE);
-        card.setBorder(BorderFactory.createLineBorder(
-                new Color(224, 219, 208), 1
-        ));
 
         card.add(buildBrandPanel());
         card.add(buildLoginPanel());
@@ -100,22 +96,22 @@ public class LoginApp extends JFrame {
     private JPanel buildBrandPanel() {
 
         JPanel panel = new JPanel(new BorderLayout());
-        panel.setBackground(DARK);
-        panel.setBorder(new EmptyBorder(48, 48, 35, 48));
+        panel.setBackground(EMERALD_DARK);
+        panel.setBorder(new EmptyBorder(42, 46, 32, 46));
 
         // Top brand section
         JPanel top = new JPanel();
         top.setOpaque(false);
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
 
-        JLabel brand = new JLabel("Aura Dining");
-        brand.setFont(new Font("Serif", Font.BOLD, 34));
+        JLabel brand = new JLabel("RestaurantSystem");
+        brand.setFont(new Font("Segoe UI", Font.BOLD, 26));
         brand.setForeground(WHITE);
         brand.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel brandSubtitle = new JLabel("RESTAURANT MANAGEMENT");
         brandSubtitle.setFont(new Font("Segoe UI", Font.BOLD, 9));
-        brandSubtitle.setForeground(GOLD_LIGHT);
+        brandSubtitle.setForeground(ORANGE_LIGHT);
         brandSubtitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         brandSubtitle.setBorder(
@@ -135,19 +131,19 @@ public class LoginApp extends JFrame {
         center.add(Box.createVerticalGlue());
 
         JPanel goldLine = new JPanel();
-        goldLine.setBackground(GOLD);
-        goldLine.setMaximumSize(new Dimension(55, 3));
-        goldLine.setPreferredSize(new Dimension(55, 3));
+        goldLine.setBackground(ORANGE);
+        goldLine.setMaximumSize(new Dimension(48, 4));
+        goldLine.setPreferredSize(new Dimension(48, 4));
         goldLine.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         center.add(goldLine);
         center.add(Box.createVerticalStrut(28));
 
         JLabel heading = new JLabel(
-                "<html>Excellence in<br>Every Service.</html>"
+                "<html>Vận hành thông minh,<br>phục vụ tận tâm.</html>"
         );
 
-        heading.setFont(new Font("Serif", Font.BOLD, 37));
+        heading.setFont(new Font("Segoe UI", Font.BOLD, 32));
         heading.setForeground(WHITE);
         heading.setAlignmentX(Component.LEFT_ALIGNMENT);
 
@@ -155,7 +151,7 @@ public class LoginApp extends JFrame {
                 "<html><div style='width:310px; line-height:1.8;'>"
                         + "Một nền tảng quản lý nhà hàng hiện đại, "
                         + "kết nối quy trình vận hành, nhân viên, "
-                        + "bộ phận bếp và thu ngân trong cùng một hệ thống."
+                        + "phòng bàn, bếp và thu ngân trong cùng một hệ thống."
                         + "</div></html>"
         );
 
@@ -168,6 +164,15 @@ public class LoginApp extends JFrame {
         center.add(description);
         center.add(Box.createVerticalStrut(35));
 
+        JPanel status = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        status.setOpaque(false);
+        status.setAlignmentX(Component.LEFT_ALIGNMENT);
+        JLabel statusLabel = new JLabel("●  HỆ THỐNG ĐANG HOẠT ĐỘNG");
+        statusLabel.setFont(new Font("Segoe UI", Font.BOLD, 10));
+        statusLabel.setForeground(new Color(181, 232, 205));
+        status.add(statusLabel);
+        center.add(status);
+
         
         center.add(Box.createVerticalGlue());
 
@@ -176,15 +181,15 @@ public class LoginApp extends JFrame {
         // Footer
         JPanel footerPanel = new JPanel(new BorderLayout());
         footerPanel.setOpaque(false);
-        footerPanel.setBorder(new EmptyBorder(20, 0, 0, 0));
+        footerPanel.setBorder(new EmptyBorder(14, 0, 0, 0));
 
-        JLabel footer = new JLabel("© 2026 Aura Dining");
+        JLabel footer = new JLabel("© 2026 RestaurantSystem");
         footer.setFont(new Font("Segoe UI", Font.PLAIN, 10));
         footer.setForeground(new Color(145, 145, 135));
 
         JLabel version = new JLabel("VERSION 1.0");
         version.setFont(new Font("Segoe UI", Font.BOLD, 9));
-        version.setForeground(GOLD_LIGHT);
+        version.setForeground(ORANGE_LIGHT);
 
         footerPanel.add(footer, BorderLayout.WEST);
         footerPanel.add(version, BorderLayout.EAST);
@@ -192,21 +197,6 @@ public class LoginApp extends JFrame {
         panel.add(footerPanel, BorderLayout.SOUTH);
 
         return panel;
-    }
-
-    private JLabel createBrandFeature(String number, String content) {
-
-        JLabel label = new JLabel(
-                "<html><span style='color:#BE9B5E;'>" + number
-                        + "</span>&nbsp;&nbsp;&nbsp;"
-                        + "<span style='color:#D5D3CB;'>" + content
-                        + "</span></html>"
-        );
-
-        label.setFont(new Font("Segoe UI", Font.PLAIN, 11));
-        label.setAlignmentX(Component.LEFT_ALIGNMENT);
-
-        return label;
     }
 
     // =====================================================
@@ -218,21 +208,21 @@ public class LoginApp extends JFrame {
         JPanel panel = new JPanel();
         panel.setBackground(CREAM);
         panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setBorder(new EmptyBorder(55, 55, 35, 55));
+        panel.setBorder(new EmptyBorder(48, 54, 32, 54));
 
         // Heading
-        JLabel eyebrow = new JLabel("WELCOME TO Aura Dining");
+        JLabel eyebrow = new JLabel("KHU VỰC NHÂN VIÊN");
         eyebrow.setFont(new Font("Segoe UI", Font.BOLD, 9));
-        eyebrow.setForeground(GOLD);
+        eyebrow.setForeground(EMERALD);
         eyebrow.setAlignmentX(Component.LEFT_ALIGNMENT);
 
-        JLabel heading = new JLabel("Đăng nhập");
-        heading.setFont(new Font("Segoe UI", Font.BOLD, 29));
+        JLabel heading = new JLabel("Chào mừng trở lại");
+        heading.setFont(new Font("Segoe UI", Font.BOLD, 28));
         heading.setForeground(TEXT);
         heading.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel description = new JLabel(
-                "Vui lòng nhập thông tin để tiếp tục."
+                "Đăng nhập để bắt đầu ca làm việc của bạn."
         );
 
         description.setFont(new Font("Segoe UI", Font.PLAIN, 12));
@@ -245,7 +235,7 @@ public class LoginApp extends JFrame {
         panel.add(Box.createVerticalStrut(9));
         panel.add(description);
 
-        panel.add(Box.createVerticalStrut(40));
+        panel.add(Box.createVerticalStrut(34));
 
         // Username
         panel.add(createLabel("TÊN ĐĂNG NHẬP"));
@@ -265,10 +255,10 @@ public class LoginApp extends JFrame {
         JPanel passwordPanel = createPasswordPanel();
         panel.add(passwordPanel);
 
-        panel.add(Box.createVerticalStrut(30));
+        panel.add(Box.createVerticalStrut(26));
 
         // Login button
-        loginButton = new JButton("ĐĂNG NHẬP");
+        loginButton = new RoundedButton("ĐĂNG NHẬP", 12);
 
         styleLoginButton(loginButton);
 
@@ -292,7 +282,7 @@ public class LoginApp extends JFrame {
         divider.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel footer = new JLabel(
-                "Aura Dining  |  RESTAURANT MANAGEMENT SYSTEM"
+                "RestaurantSystem  |  QUẢN LÝ NHÀ HÀNG"
         );
 
         footer.setFont(new Font("Segoe UI", Font.PLAIN, 9));
@@ -316,7 +306,7 @@ public class LoginApp extends JFrame {
 
         JPanel wrapper = new JPanel(new BorderLayout());
         wrapper.setBackground(WHITE);
-        wrapper.setBorder(new LineBorder(BORDER, 1));
+        wrapper.setBorder(new RoundedBorder(BORDER, 12));
         wrapper.setPreferredSize(new Dimension(300, 46));
         wrapper.setMaximumSize(
                 new Dimension(Integer.MAX_VALUE, 46)
@@ -326,7 +316,7 @@ public class LoginApp extends JFrame {
         password.setFont(FONT);
         password.setForeground(TEXT);
         password.setBackground(WHITE);
-        password.setCaretColor(GOLD);
+        password.setCaretColor(EMERALD);
         password.setEchoChar('•');
         password.setBorder(new EmptyBorder(10, 13, 10, 5));
 
@@ -334,7 +324,7 @@ public class LoginApp extends JFrame {
         showPasswordButton.setFont(
                 new Font("Segoe UI", Font.BOLD, 9)
         );
-        showPasswordButton.setForeground(GOLD);
+        showPasswordButton.setForeground(EMERALD);
         showPasswordButton.setBackground(WHITE);
         showPasswordButton.setBorder(
                 new EmptyBorder(0, 12, 0, 13)
@@ -380,7 +370,7 @@ public class LoginApp extends JFrame {
 
         JLabel label = new JLabel(text);
         label.setFont(new Font("Segoe UI", Font.BOLD, 9));
-        label.setForeground(new Color(103, 102, 94));
+        label.setForeground(new Color(83, 105, 94));
         label.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         return label;
@@ -391,10 +381,10 @@ public class LoginApp extends JFrame {
         field.setFont(FONT);
         field.setForeground(TEXT);
         field.setBackground(WHITE);
-        field.setCaretColor(GOLD);
+        field.setCaretColor(EMERALD);
 
         field.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER, 1),
+                new RoundedBorder(BORDER, 12),
                 new EmptyBorder(10, 13, 10, 13)
         ));
 
@@ -419,7 +409,7 @@ public class LoginApp extends JFrame {
             public void focusGained(FocusEvent e) {
 
                 wrapper.setBorder(
-                        new LineBorder(GOLD, 1)
+                        new RoundedBorder(EMERALD, 12)
                 );
             }
 
@@ -427,7 +417,7 @@ public class LoginApp extends JFrame {
             public void focusLost(FocusEvent e) {
 
                 wrapper.setBorder(
-                        new LineBorder(BORDER, 1)
+                        new RoundedBorder(BORDER, 12)
                 );
             }
         });
@@ -441,7 +431,7 @@ public class LoginApp extends JFrame {
 
         button.setFont(new Font("Segoe UI", Font.BOLD, 11));
         button.setForeground(WHITE);
-        button.setBackground(DARK);
+        button.setBackground(EMERALD);
 
         button.setFocusPainted(false);
         button.setBorderPainted(false);
@@ -467,7 +457,7 @@ public class LoginApp extends JFrame {
 
             @Override
             public void mouseExited(MouseEvent e) {
-                button.setBackground(DARK);
+                button.setBackground(EMERALD_DARK);
             }
         });
     }
@@ -823,7 +813,78 @@ public class LoginApp extends JFrame {
     // SMALL HELPER
     // =====================================================
 
-    private static int thirty() {
-        return 32;
+    private static final class RoundedPanel extends JPanel {
+
+        private final int radius;
+        private final Color fill;
+
+        private RoundedPanel(int radius, Color fill) {
+            this.radius = radius;
+            this.fill = fill;
+            setOpaque(false);
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(fill);
+            g.fillRoundRect(0, 0, getWidth() - 1, getHeight() - 1,
+                    radius, radius);
+            g.dispose();
+            super.paintComponent(graphics);
+        }
     }
+
+    private static final class RoundedButton extends JButton {
+
+        private final int radius;
+
+        private RoundedButton(String text, int radius) {
+            super(text);
+            this.radius = radius;
+            setContentAreaFilled(false);
+            setBorderPainted(false);
+        }
+
+        @Override
+        protected void paintComponent(Graphics graphics) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(getBackground());
+            g.fillRoundRect(0, 0, getWidth(), getHeight(), radius, radius);
+            g.dispose();
+            super.paintComponent(graphics);
+        }
+    }
+
+    private static final class RoundedBorder extends AbstractBorder {
+
+        private final Color color;
+        private final int radius;
+
+        private RoundedBorder(Color color, int radius) {
+            this.color = color;
+            this.radius = radius;
+        }
+
+        @Override
+        public void paintBorder(Component component, Graphics graphics,
+                                 int x, int y, int width, int height) {
+            Graphics2D g = (Graphics2D) graphics.create();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING,
+                    RenderingHints.VALUE_ANTIALIAS_ON);
+            g.setColor(color);
+            g.drawRoundRect(x, y, width - 1, height - 1, radius, radius);
+            g.dispose();
+        }
+
+        @Override
+        public Insets getBorderInsets(Component component) {
+            return new Insets(1, 1, 1, 1);
+        }
+    }
+
 }
